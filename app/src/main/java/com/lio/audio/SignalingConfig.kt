@@ -1,4 +1,4 @@
-package com.lio.audio
+package com.audio.lio
 
 internal object SignalingConfig {
     const val BASE_URL = "https://lio-audio-signal.botlio-lio.workers.dev"
