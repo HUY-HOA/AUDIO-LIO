@@ -4,7 +4,7 @@ Android-first private audio link project.
 
 ## Current status
 
-This repository contains the initial Android build scaffold only. Audio streaming, device pairing, private IP networking, background playback/capture, and Firebase Cloud Messaging are **not implemented yet**. They will be added in separately testable stages.
+This repository now contains an early Android WebRTC prototype and a deployed Cloudflare signalling service. Two Android devices can create/join a temporary room and exchange WebRTC offer/answer/ICE messages. The audio implementation is microphone-to-microphone only at this stage; internal device-audio capture, FCM, TURN fallback, WireGuard private IP, robust reconnection, and Windows support are **not implemented yet**.
 
 ## Design targets
 
