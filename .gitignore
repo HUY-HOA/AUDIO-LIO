@@ -7,3 +7,6 @@ local.properties
 .DS_Store
 .externalNativeBuild/
 .cxx/
+
+# Firebase project config (provide securely during FCM setup)
+app/google-services.json
