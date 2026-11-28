@@ -1,4 +1,4 @@
-package com.lio.audio
+package com.audio.lio
 
 import android.Manifest
 import android.app.Activity
@@ -19,6 +19,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.google.firebase.messaging.FirebaseMessaging
 
 class MainActivity : Activity() {
     private val pageBackground = Color.rgb(12, 16, 24)
@@ -144,6 +145,8 @@ class MainActivity : Activity() {
 
         setContentView(scroll)
         restoreState()
+        captureFcmToken()
+        requestNotificationPermission()
         handleIncomingCallIntent(intent)
     }
 
@@ -175,6 +178,26 @@ class MainActivity : Activity() {
     override fun onStop() {
         runCatching { unregisterReceiver(eventReceiver) }
         super.onStop()
+    }
+
+    private fun captureFcmToken() {
+        // Keep the current token locally. Cloudflare registration is enabled
+        // after the server-side FCM endpoint and service-account secret are configured.
+        FirebaseMessaging.getInstance().token
+            .addOnSuccessListener { token ->
+                getSharedPreferences("lio_audio_state", MODE_PRIVATE)
+                    .edit()
+                    .putString("fcm_token", token)
+                    .apply()
+            }
+    }
+
+    private fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 7002)
+        }
     }
 
     private fun restoreState() {
