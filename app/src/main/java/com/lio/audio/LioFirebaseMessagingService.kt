@@ -1,4 +1,4 @@
-package com.lio.audio
+package com.audio.lio
 
 import android.app.Notification
 import android.app.NotificationChannel
