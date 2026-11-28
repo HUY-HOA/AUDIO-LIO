@@ -11,11 +11,11 @@ if (file("google-services.json").isFile) {
 }
 
 android {
-    namespace = "com.lio.audio"
+    namespace = "com.audio.lio"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.lio.audio"
+        applicationId = "com.audio.lio"
         minSdk = 26
         targetSdk = 35
         versionCode = 2
