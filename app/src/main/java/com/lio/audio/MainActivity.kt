@@ -1,11 +1,21 @@
 package com.lio.audio
 
+import android.Manifest
 import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.ClipboardManager
+import android.content.ClipData
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -13,66 +23,193 @@ import android.widget.TextView
 class MainActivity : Activity() {
     private val pageBackground = Color.rgb(12, 16, 24)
     private val panelBackground = Color.rgb(25, 32, 44)
-    private val accent = Color.rgb(71, 153, 255)
     private val primaryText = Color.rgb(245, 247, 250)
     private val secondaryText = Color.rgb(164, 176, 194)
+
+    private lateinit var statusText: TextView
+    private lateinit var roomCodeText: TextView
+    private lateinit var roomCodeInput: EditText
+    private lateinit var createButton: Button
+    private lateinit var joinButton: Button
+
+    private var pendingAction: (() -> Unit)? = null
+
+    private val eventReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != AudioCallService.BROADCAST_EVENT) return
+            statusText.text = intent.getStringExtra(AudioCallService.EXTRA_STATUS).orEmpty()
+            val code = intent.getStringExtra(AudioCallService.EXTRA_CODE).orEmpty()
+            if (code.isNotBlank()) roomCodeText.text = code
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.statusBarColor = pageBackground
         window.navigationBarColor = pageBackground
-        window.decorView.systemUiVisibility = 0
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(28), dp(22), dp(24))
+            setPadding(dp(22), dp(26), dp(22), dp(24))
             setBackgroundColor(pageBackground)
         }
-
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             addView(root)
         }
 
-        root.addView(label("LIO-AUDIO", 27f, primaryText, true))
-        root.addView(label("Kết nối âm thanh riêng tư", 15f, secondaryText, false).withTop(6))
+        root.addView(label("LIO-AUDIO", 28f, primaryText, true))
+        root.addView(label("Kết nối âm thanh riêng tư qua Internet", 14f, secondaryText, false).withTop(6))
 
         val statusPanel = panel().apply {
-            orientation = LinearLayout.VERTICAL
             addView(label("TRẠNG THÁI", 11f, secondaryText, true))
-            addView(label("Chưa kết nối", 20f, primaryText, true).withTop(8))
-            addView(label("Chưa có thiết bị ghép nối", 13f, secondaryText, false).withTop(5))
-        }.withTop(28)
+            statusText = label("Chưa kết nối", 18f, primaryText, true)
+            addView(statusText.withTop(8))
+            addView(label(
+                "Âm thanh được truyền trực tiếp P2P khi mạng cho phép. Máy chủ chỉ chuyển tín hiệu bắt tay.",
+                12f,
+                secondaryText,
+                false
+            ).withTop(8))
+        }.withTop(24)
         root.addView(statusPanel)
 
-        root.addView(label("KẾT NỐI THIẾT BỊ", 12f, secondaryText, true).withTop(26))
-        root.addView(label(
-            "Màn hình nền ban đầu. Ghép nối WebRTC, mạng IP riêng và FCM sẽ được tích hợp sau khi hoàn thành từng mô-đun và kiểm thử.",
-            14f,
-            primaryText,
-            false
-        ).withTop(10))
+        root.addView(label("THIẾT BỊ CHỦ", 12f, secondaryText, true).withTop(24))
+        createButton = Button(this).apply {
+            text = "Tạo mã kết nối"
+            setOnClickListener { runWithMicrophonePermission { startAudioService(AudioCallService.ACTION_CREATE) } }
+        }.withTop(8)
+        root.addView(createButton)
 
-        val setupButton = Button(this).apply {
-            text = "Đang chuẩn bị chức năng ghép nối"
-            isEnabled = false
-            alpha = 0.72f
+        root.addView(label("Mã ghép nối", 12f, secondaryText, true).withTop(16))
+        roomCodeText = label("Mã sẽ xuất hiện tại đây", 13f, primaryText, false)
+        roomCodeText.setTextIsSelectable(true)
+        root.addView(roomCodeText.withTop(6))
+
+        val copyButton = Button(this).apply {
+            text = "Sao chép mã"
+            setOnClickListener {
+                val code = roomCodeText.text.toString()
+                if (code.matches(Regex(SignalingConfig.ROOM_CODE_PATTERN))) {
+                    val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("LIO-AUDIO room code", code))
+                    statusText.text = "Đã sao chép mã ghép nối."
+                }
+            }
+        }.withTop(6)
+        root.addView(copyButton)
+
+        root.addView(label("THIẾT BỊ THAM GIA", 12f, secondaryText, true).withTop(24))
+        roomCodeInput = EditText(this).apply {
+            hint = "Dán mã ghép nối 64 ký tự"
+            textSize = 13f
+            setTextColor(primaryText)
+            setHintTextColor(secondaryText)
+            setSingleLine(true)
+            setSelectAllOnFocus(true)
+            setBackgroundColor(panelBackground)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+        }.withTop(8) as EditText
+        root.addView(roomCodeInput)
+
+        joinButton = Button(this).apply {
+            text = "Kết nối vào mã"
+            setOnClickListener {
+                val code = roomCodeInput.text.toString().trim().lowercase()
+                if (!code.matches(Regex(SignalingConfig.ROOM_CODE_PATTERN))) {
+                    statusText.text = "Mã ghép nối chưa đúng. Hãy dán đầy đủ 64 ký tự."
+                } else {
+                    runWithMicrophonePermission {
+                        startAudioService(AudioCallService.ACTION_JOIN, code)
+                    }
+                }
+            }
+        }.withTop(8)
+        root.addView(joinButton)
+
+        val stopButton = Button(this).apply {
+            text = "Ngắt kết nối"
+            setOnClickListener {
+                startService(Intent(this@MainActivity, AudioCallService::class.java).setAction(AudioCallService.ACTION_STOP))
+            }
         }.withTop(20)
-        root.addView(setupButton)
+        root.addView(stopButton)
 
         root.addView(label(
-            "Bản hiện tại chỉ là khung ứng dụng để kiểm tra quy trình biên dịch. Chưa truyền âm thanh hoặc tạo IP riêng.",
+            "Lưu ý: phiên bản này dùng STUN và P2P. Một số mạng di động, NAT đối xứng hoặc tường lửa có thể chặn kết nối trực tiếp. TURN dự phòng và FCM sẽ được bổ sung ở giai đoạn tiếp theo.",
             12f,
             secondaryText,
             false
-        ).withTop(16))
+        ).withTop(18))
 
         setContentView(scroll)
+        restoreState()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        val filter = IntentFilter(AudioCallService.BROADCAST_EVENT)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(eventReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(eventReceiver, filter)
+        }
+    }
+
+    override fun onStop() {
+        runCatching { unregisterReceiver(eventReceiver) }
+        super.onStop()
+    }
+
+    private fun restoreState() {
+        val prefs = getSharedPreferences("lio_audio_state", MODE_PRIVATE)
+        statusText.text = prefs.getString("status", "Chưa kết nối")
+        val code = prefs.getString("room_code", "").orEmpty()
+        if (code.isNotBlank()) roomCodeText.text = code
+    }
+
+    private fun runWithMicrophonePermission(action: () -> Unit) {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            action()
+        } else {
+            pendingAction = action
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 7001)
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 7001) {
+            val action = pendingAction
+            pendingAction = null
+            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+                action?.invoke()
+            } else {
+                statusText.text = "Cần cấp quyền micro để truyền âm thanh."
+            }
+        }
+    }
+
+    private fun startAudioService(action: String, code: String? = null) {
+        val intent = Intent(this, AudioCallService::class.java).setAction(action)
+        if (code != null) intent.putExtra(AudioCallService.EXTRA_ROOM_CODE, code)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent)
+            else startService(intent)
+            statusText.text = "Đang khởi động dịch vụ âm thanh…"
+        } catch (error: Exception) {
+            statusText.text = "Không thể khởi động: ${error.message}"
+        }
     }
 
     private fun panel(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(18), dp(18), dp(18), dp(18))
+        setPadding(dp(16), dp(16), dp(16), dp(16))
         setBackgroundColor(panelBackground)
     }
 
