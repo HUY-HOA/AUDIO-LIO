@@ -536,8 +536,26 @@ class AudioCallService : Service() {
     }
 
     override fun onDestroy() {
-        runCatching { executor.execute { finishCall("Dịch vụ âm thanh đã dừng", false) } }
-        executor.shutdown()
+        // Tear down synchronously without posting UI notifications from a destroyed service.
+        runCatching { signalingSocket?.cancel() }
+        signalingSocket = null
+        runCatching { peerConnection?.close() }
+        runCatching { peerConnection?.dispose() }
+        peerConnection = null
+        runCatching { localAudioTrack?.dispose() }
+        localAudioTrack = null
+        runCatching { audioSource?.dispose() }
+        audioSource = null
+        runCatching { peerFactory?.dispose() }
+        peerFactory = null
+        runCatching { audioModule?.release() }
+        audioModule = null
+        runCatching {
+            @Suppress("DEPRECATION")
+            audioManager?.isSpeakerphoneOn = false
+            audioManager?.mode = AudioManager.MODE_NORMAL
+        }
+        executor.shutdownNow()
         httpClient.dispatcher.executorService.shutdown()
         super.onDestroy()
     }
