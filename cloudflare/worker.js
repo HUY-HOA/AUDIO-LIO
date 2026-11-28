@@ -131,15 +131,23 @@ export class Room extends DurableObject {
     const server = pair[1];
 
     this.ctx.acceptWebSocket(server);
+    server.serializeAttachment({ role });
+
     if (activeSockets.length === 1) {
       // Once both peers are connected, the signalling room must not expire
       // during a long audio session. It is re-armed after either peer leaves.
       await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.delete("expiresAt");
-    }
-    server.serializeAttachment({ role });
-    server.send(JSON.stringify({ type: "ready", role, expiresAt }));
 
+      // Do not let the offerer send SDP/ICE before the answerer is connected.
+      // This prevents early trickle ICE packets from being dropped.
+      const firstPeer = activeSockets[0];
+      if (firstPeer.readyState === WebSocket.OPEN) {
+        firstPeer.send(JSON.stringify({ type: "peer_joined" }));
+      }
+    }
+
+    server.send(JSON.stringify({ type: "ready", role, expiresAt }));
     return new Response(null, { status: 101, webSocket: client });
   }
 
