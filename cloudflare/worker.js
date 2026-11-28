@@ -131,6 +131,12 @@ export class Room extends DurableObject {
     const server = pair[1];
 
     this.ctx.acceptWebSocket(server);
+    if (activeSockets.length === 1) {
+      // Once both peers are connected, the signalling room must not expire
+      // during a long audio session. It is re-armed after either peer leaves.
+      await this.ctx.storage.deleteAlarm();
+      await this.ctx.storage.delete("expiresAt");
+    }
     server.serializeAttachment({ role });
     server.send(JSON.stringify({ type: "ready", role, expiresAt }));
 
@@ -178,6 +184,14 @@ export class Room extends DurableObject {
       socket.close(code, reason);
     } catch {
       // The socket may already be closed.
+    }
+
+    const remainingOpenSockets = this.ctx.getWebSockets()
+      .filter((candidate) => candidate.readyState === WebSocket.OPEN);
+    if (remainingOpenSockets.length < 2) {
+      const expiresAt = Date.now() + ROOM_TTL_MS;
+      await this.ctx.storage.put("expiresAt", expiresAt);
+      await this.ctx.storage.setAlarm(expiresAt);
     }
   }
 
