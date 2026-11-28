@@ -4,7 +4,7 @@ Android-first private audio link project.
 
 ## Current status
 
-This repository now contains an early Android WebRTC prototype and a deployed Cloudflare signalling service. Two Android devices can create/join a temporary room and exchange WebRTC offer/answer/ICE messages. The audio implementation is microphone-to-microphone only at this stage; internal device-audio capture, FCM, TURN fallback, WireGuard private IP, robust reconnection, and Windows support are **not implemented yet**.
+This repository contains an early Android WebRTC prototype and a deployed Cloudflare signalling service. Two Android devices can create/join a temporary room and exchange WebRTC offer/answer/ICE messages. The Android package is `com.audio.lio`. Firebase Android configuration is registered for Firebase project `audio-lio`.
 
 ## Design targets
 
@@ -14,6 +14,8 @@ This repository now contains an early Android WebRTC prototype and a deployed Cl
 - STUN for NAT discovery. TURN is a separate fallback and may incur bandwidth charges; it will remain disabled until a no-cost option is verified.
 - WireGuard-based private networking is a separate milestone and must not be represented as active until the Android VPN tunnel is implemented and tested.
 - Firebase Cloud Messaging (FCM) is for wake-up/signalling notifications only; it is not an audio transport and does not guarantee immediate background execution.
+- Android FCM client configuration is now present: `app/google-services.json`, Firebase Messaging dependency, token retrieval/storage, notification permission request, and incoming-call notification handling are wired in the app.
+- Cloudflare-side token registration and FCM HTTP v1 sending are **not implemented yet**. They require a securely stored Firebase service-account credential and server endpoints; never place the service-account private key in the APK or repository.
 
 ## Build
 
