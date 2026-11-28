@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "633958663902",
+    "project_id": "audio-lio",
+    "storage_bucket": "audio-lio.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:633958663902:android:e5282708c302d35daf644f",
+        "android_client_info": {
+          "package_name": "com.audio.lio"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDrlDRt-jBHJpj-LGFcHuZJG0KlIQLtZdg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
