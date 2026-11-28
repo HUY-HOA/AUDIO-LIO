@@ -206,10 +206,15 @@ class AudioCallService : Service() {
                 roomRole = packet.optString("role")
                 initializePeerConnection()
                 if (roomRole == "offerer") {
-                    emitStatus("Đã ghép nối. Đang gọi thiết bị bên kia…", currentRoomCode)
-                    createOffer()
+                    emitStatus("Đã tạo phòng. Đang chờ thiết bị còn lại tham gia…", currentRoomCode)
                 } else {
                     emitStatus("Đã ghép nối. Đang chờ tín hiệu âm thanh…", currentRoomCode)
+                }
+            }
+            "peer_joined" -> {
+                if (roomRole == "offerer" && peerConnection != null) {
+                    emitStatus("Thiết bị còn lại đã tham gia. Đang bắt tay WebRTC…", currentRoomCode)
+                    createOffer()
                 }
             }
             "offer" -> {
