@@ -230,6 +230,10 @@ class MainActivity : Activity() {
             } else {
                 statusText.text = "Cần cấp quyền micro để truyền âm thanh."
             }
+        } else if (requestCode == 7002 &&
+            grantResults.firstOrNull() != PackageManager.PERMISSION_GRANTED
+        ) {
+            statusText.text = "Thông báo đang bị tắt. Bạn có thể bật quyền này trong Cài đặt Android."
         }
     }
 
