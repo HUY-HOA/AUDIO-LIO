@@ -86,7 +86,8 @@ class AudioCallService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
+        val action = intent?.action ?: return START_NOT_STICKY
+        when (action) {
             ACTION_STOP -> {
                 executor.execute { finishCall("Đã ngắt kết nối", true) }
                 return START_NOT_STICKY
@@ -101,7 +102,7 @@ class AudioCallService : Service() {
                 }
 
                 stopped = false
-                if (intent.action == ACTION_CREATE) {
+                if (action == ACTION_CREATE) {
                     executor.execute { createRoomAndConnect() }
                 } else {
                     val code = intent.getStringExtra(EXTRA_ROOM_CODE).orEmpty().trim().lowercase()
@@ -233,7 +234,7 @@ class AudioCallService : Service() {
                     }
                 }
             }
-            "hangup" -> finishCall("Thiết bị bên kia đã ngắt kết nối", true)
+            "hangup" -> finishCall("Thiết bị bên kia đã ngắt kết nối", false)
         }
     }
 
