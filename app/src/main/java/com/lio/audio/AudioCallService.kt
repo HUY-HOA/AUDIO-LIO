@@ -1,4 +1,4 @@
-package com.lio.audio
+package com.audio.lio
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -39,11 +39,11 @@ import java.util.concurrent.TimeUnit
 class AudioCallService : Service() {
 
     companion object {
-        const val ACTION_CREATE = "com.lio.audio.CREATE_ROOM"
-        const val ACTION_JOIN = "com.lio.audio.JOIN_ROOM"
-        const val ACTION_STOP = "com.lio.audio.STOP_CALL"
+        const val ACTION_CREATE = "com.audio.lio.CREATE_ROOM"
+        const val ACTION_JOIN = "com.audio.lio.JOIN_ROOM"
+        const val ACTION_STOP = "com.audio.lio.STOP_CALL"
         const val EXTRA_ROOM_CODE = "room_code"
-        const val BROADCAST_EVENT = "com.lio.audio.CALL_EVENT"
+        const val BROADCAST_EVENT = "com.audio.lio.CALL_EVENT"
         const val EXTRA_STATUS = "status"
         const val EXTRA_CODE = "room_code"
 
