@@ -222,7 +222,7 @@ class MainActivity : Activity() {
             gravity = Gravity.START
         }
 
-    private fun View.withTop(marginDp: Int): View {
+    private fun <T : View> T.withTop(marginDp: Int): T {
         val params = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
