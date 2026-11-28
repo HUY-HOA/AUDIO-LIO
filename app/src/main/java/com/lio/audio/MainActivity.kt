@@ -144,6 +144,21 @@ class MainActivity : Activity() {
 
         setContentView(scroll)
         restoreState()
+        handleIncomingCallIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingCallIntent(intent)
+    }
+
+    private fun handleIncomingCallIntent(intent: Intent?) {
+        val code = intent?.getStringExtra(SignalingConfig.EXTRA_PENDING_ROOM_CODE).orEmpty()
+        if (code.matches(Regex(SignalingConfig.ROOM_CODE_PATTERN))) {
+            roomCodeInput.setText(code)
+            statusText.text = "Có lời mời kết nối âm thanh. Kiểm tra mã rồi nhấn Kết nối vào mã."
+        }
     }
 
     override fun onStart() {
