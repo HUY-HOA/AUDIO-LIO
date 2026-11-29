@@ -17,6 +17,7 @@ The Worker returns Cloudflare's free STUN endpoint. Audio is intended to flow di
 ## Security and deployment notes
 
 - Pairing codes are generated from 256 bits of cryptographic randomness.
+- Temporary room creation is limited to 10 attempts per client IP in a rolling 10-minute window. The address is SHA-256 hashed for per-client Durable Object routing; the rate-limit state expires after the client becomes idle.
 - Rooms expire after 10 minutes.
 - Signalling message size is capped at 64 KiB.
 - Do not add FCM service credentials, Cloudflare API tokens, or private signing keys to this repository.
