@@ -3,7 +3,6 @@ import { DurableObject } from "cloudflare:workers";
 const ROOM_TTL_MS = 10 * 60 * 1000;
 const ROOM_CREATE_WINDOW_MS = 10 * 60 * 1000;
 const ROOM_CREATE_LIMIT = 10;
-const MAX_ROOM_CREATE_BUCKETS = 4096;
 const MAX_SIGNAL_BYTES = 64 * 1024;
 const ALLOWED_SIGNAL_TYPES = new Set(["offer", "answer", "ice", "restart-ice", "hangup"]);
 
@@ -61,11 +60,9 @@ export default {
 
       let rateResponse;
       try {
-        const limiter = env.ROOMS.getByName("__room_creation_rate_limiter_v1");
+        const limiter = env.ROOMS.getByName("room-create-rate-" + clientKey);
         rateResponse = await limiter.fetch("https://room.internal/rate-limit", {
           method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ key: clientKey }),
         });
       } catch {
         return json({ error: "rate_limit_unavailable" }, 503);
@@ -121,64 +118,46 @@ export class Room extends DurableObject {
     const url = new URL(request.url);
 
     if (url.pathname === "/rate-limit" && request.method === "POST") {
-      let body;
-      try {
-        body = await request.json();
-      } catch {
-        return new Response("invalid_json", { status: 400 });
-      }
-      const key = typeof body?.key === "string" ? body.key : "";
-      if (!/^[a-f0-9]{64}$/.test(key)) {
-        return new Response("invalid_rate_limit_key", { status: 400 });
+      const kind = this.ctx.storage.kv.get("kind");
+      if (kind && kind !== "rate-limiter") {
+        return new Response("durable_object_role_conflict", { status: 409 });
       }
 
       const now = Date.now();
-      let decision;
+      const stored = this.ctx.storage.kv.get("createAttempts");
+      const recent = Array.isArray(stored)
+        ? stored.filter((timestamp) =>
+            Number.isSafeInteger(timestamp) && timestamp > now - ROOM_CREATE_WINDOW_MS && timestamp <= now
+          )
+        : [];
+      if (recent.length >= ROOM_CREATE_LIMIT) {
+        this.ctx.storage.kv.put("kind", "rate-limiter");
+        this.ctx.storage.kv.put("createAttempts", recent);
+        try {
+          await this.ctx.storage.setAlarm(now + ROOM_CREATE_WINDOW_MS);
+        } catch {
+          return new Response("rate_limit_storage_unavailable", { status: 503 });
+        }
+        return new Response("rate_limited", { status: 429 });
+      }
+
+      recent.push(now);
+      this.ctx.storage.kv.put("kind", "rate-limiter");
+      this.ctx.storage.kv.put("createAttempts", recent);
       try {
-        decision = await this.ctx.storage.transaction(async (transaction) => {
-          const stored = await transaction.get("roomCreateBuckets");
-          const buckets = stored && typeof stored === "object" && !Array.isArray(stored)
-            ? stored
-            : {};
-          const cutoff = now - ROOM_CREATE_WINDOW_MS;
-
-          for (const [storedKey, timestamps] of Object.entries(buckets)) {
-            if (!/^[a-f0-9]{64}$/.test(storedKey) || !Array.isArray(timestamps)) {
-              delete buckets[storedKey];
-              continue;
-            }
-            const recent = timestamps.filter((timestamp) =>
-              Number.isSafeInteger(timestamp) && timestamp > cutoff && timestamp <= now
-            );
-            if (recent.length > 0) buckets[storedKey] = recent;
-            else delete buckets[storedKey];
-          }
-
-          const current = Array.isArray(buckets[key]) ? buckets[key] : [];
-          if (current.length >= ROOM_CREATE_LIMIT) {
-            await transaction.put("roomCreateBuckets", buckets);
-            return "limited";
-          }
-          if (!buckets[key] && Object.keys(buckets).length >= MAX_ROOM_CREATE_BUCKETS) {
-            await transaction.put("roomCreateBuckets", buckets);
-            return "capacity";
-          }
-
-          current.push(now);
-          buckets[key] = current;
-          await transaction.put("roomCreateBuckets", buckets);
-          return "allowed";
-        });
+        await this.ctx.storage.setAlarm(now + ROOM_CREATE_WINDOW_MS);
       } catch {
         return new Response("rate_limit_storage_unavailable", { status: 503 });
       }
-
-      if (decision === "limited") return new Response("rate_limited", { status: 429 });
-      if (decision !== "allowed") return new Response("rate_limit_capacity_reached", { status: 503 });
       return new Response("ok");
     }
 
     if (url.pathname === "/init" && request.method === "POST") {
+      const currentKind = this.ctx.storage.kv.get("kind");
+      if (currentKind && currentKind !== "room") {
+        return new Response("durable_object_role_conflict", { status: 409 });
+      }
+      this.ctx.storage.kv.put("kind", "room");
       const currentExpiry = await this.ctx.storage.get("expiresAt");
       if (currentExpiry) {
         return new Response("room_already_initialized", { status: 409 });
@@ -293,6 +272,22 @@ export class Room extends DurableObject {
   }
 
   async alarm() {
+    const kind = this.ctx.storage.kv.get("kind");
+    if (kind === "rate-limiter") {
+      const stored = this.ctx.storage.kv.get("createAttempts");
+      const latestAttempt = Array.isArray(stored)
+        ? Math.max(0, ...stored.filter(Number.isSafeInteger))
+        : 0;
+      const expiresAt = latestAttempt + ROOM_CREATE_WINDOW_MS;
+      if (expiresAt > Date.now()) {
+        await this.ctx.storage.setAlarm(expiresAt);
+        return;
+      }
+      this.ctx.storage.kv.delete("createAttempts");
+      this.ctx.storage.kv.delete("kind");
+      return;
+    }
+
     for (const socket of this.ctx.getWebSockets()) {
       try {
         socket.close(4000, "Pairing room expired");
