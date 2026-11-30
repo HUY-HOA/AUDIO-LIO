@@ -1,0 +1,2 @@
+# Require owner review for every change. This only requests review; enable branch protection to enforce it.
+* @HUY-HOA
