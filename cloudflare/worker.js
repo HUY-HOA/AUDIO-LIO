@@ -247,7 +247,7 @@ export default {
         status: 204,
         headers: {
           "access-control-allow-origin": "*",
-          "access-control-allow-methods": "GET, POST, OPTIONS",
+          "access-control-allow-methods": "GET, POST, DELETE, OPTIONS",
           "access-control-allow-headers": "Content-Type, Authorization",
           "access-control-max-age": "86400",
         },
@@ -264,14 +264,26 @@ export default {
     }
 
 
-    const pairMatch = url.pathname.match(/^\/v1\/pairings\/([a-f0-9]{32})\/(devices|invite)$/);
+    const pairMatch = url.pathname.match(/^\\/v1\\/pairings\\/([a-f0-9]{32})(?:\\/(devices|invite))?$/);
     if (pairMatch) {
       const pairId = pairMatch[1];
-      const endpoint = pairMatch[2];
-      const action = endpoint === "invite" ? "invite" : request.method === "GET" ? "list" : "register";
-      if ((endpoint === "invite" && request.method !== "POST") ||
-          (endpoint === "devices" && !["GET", "POST"].includes(request.method))) {
-        return json({ error: "method_not_allowed" }, 405, { allow: endpoint === "invite" ? "POST" : "GET, POST" });
+      const endpoint = pairMatch[2] || "pairing";
+      let action;
+      if (endpoint === "pairing") {
+        if (request.method !== "DELETE") {
+          return json({ error: "method_not_allowed" }, 405, { allow: "DELETE" });
+        }
+        action = "revoke";
+      } else if (endpoint === "invite") {
+        if (request.method !== "POST") {
+          return json({ error: "method_not_allowed" }, 405, { allow: "POST" });
+        }
+        action = "invite";
+      } else {
+        if (!["GET", "POST", "DELETE"].includes(request.method)) {
+          return json({ error: "method_not_allowed" }, 405, { allow: "GET, POST, DELETE" });
+        }
+        action = request.method === "GET" ? "list" : request.method === "DELETE" ? "remove" : "register";
       }
 
       const authorization = request.headers.get("authorization") || "";
@@ -308,19 +320,28 @@ export default {
         );
       }
 
-      const clientAddress = request.headers.get("CF-Connecting-IP") || "unknown-client";
+      const clientAddress = String(request.headers.get("CF-Connecting-IP") || "").trim();
+      if (!clientAddress || clientAddress.length > 128) {
+        return json({ error: "client_identity_unavailable" }, 503);
+      }
       const clientHash = await sha256Hex(clientAddress);
-      const limiter = env.ROOMS.getByName("rate-" + clientHash);
-      const limitResponse = await limiter.fetch("https://rate.internal/consume", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: "{}",
-      });
-      if (!limitResponse.ok) {
+      let limitResponse;
+      try {
+        const limiter = env.ROOMS.getByName("rate-" + clientHash);
+        limitResponse = await limiter.fetch("https://rate.internal/consume", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: "{}",
+        });
+      } catch {
+        return json({ error: "rate_limit_unavailable" }, 503);
+      }
+      if (limitResponse.status === 429) {
         const retryAfter = limitResponse.headers.get("retry-after") || "60";
         return json({ error: "room_creation_rate_limited", retryAfterSeconds: Number(retryAfter) },
           429, { "retry-after": retryAfter });
       }
+      if (!limitResponse.ok) return json({ error: "rate_limit_unavailable" }, 503);
 
       const roomCode = createRoomCode();
       const expiresAt = Date.now() + ROOM_TTL_MS;
@@ -499,6 +520,10 @@ export class Room extends DurableObject {
       let registrationError = null;
       let deviceCount = 0;
       await this.ctx.blockConcurrencyWhile(async () => {
+        if (await this.ctx.storage.get("pairingRevokedAt")) {
+          registrationError = "pairing_revoked";
+          return;
+        }
         const storedHash = await this.ctx.storage.get("pairSecretHash");
         if (!storedHash) {
           await this.ctx.storage.put("pairSecretHash", authHash);
@@ -519,6 +544,7 @@ export class Room extends DurableObject {
       });
 
       if (registrationError === "unauthorized") return json({ error: "unauthorized" }, 401);
+      if (registrationError === "pairing_revoked") return json({ error: "pairing_revoked" }, 410);
       if (registrationError === "device_limit_reached") {
         return json({ error: "device_limit_reached", maxDevices: MAX_PAIRED_DEVICES }, 409);
       }
@@ -529,6 +555,55 @@ export class Room extends DurableObject {
     if (!storedHash || !constantTimeEqual(storedHash, authHash)) {
       return json({ error: "unauthorized" }, 401);
     }
+    if (await this.ctx.storage.get("pairingRevokedAt")) {
+      return json({ error: "pairing_revoked" }, 410);
+    }
+
+    if (url.pathname === "/pair/revoke") {
+      let revokeError = null;
+      await this.ctx.blockConcurrencyWhile(async () => {
+        const currentHash = await this.ctx.storage.get("pairSecretHash");
+        if (!currentHash || !constantTimeEqual(currentHash, authHash)) {
+          revokeError = "unauthorized";
+          return;
+        }
+        if (await this.ctx.storage.get("pairingRevokedAt")) return;
+        await this.ctx.storage.put("pairingRevokedAt", Date.now());
+        await this.ctx.storage.delete("pairedDevices");
+        await this.ctx.storage.deleteAll({ prefix: "lastInviteAt:" });
+      });
+      if (revokeError) return json({ error: revokeError }, 401);
+      return json({ revoked: true });
+    }
+
+    if (url.pathname === "/pair/remove") {
+      const deviceId = typeof body.deviceId === "string" ? body.deviceId : "";
+      if (!DEVICE_ID_PATTERN.test(deviceId)) return json({ error: "invalid_device_id" }, 400);
+      let removal = { removed: false, deviceCount: 0, error: null };
+      await this.ctx.blockConcurrencyWhile(async () => {
+        const currentHash = await this.ctx.storage.get("pairSecretHash");
+        if (!currentHash || !constantTimeEqual(currentHash, authHash)) {
+          removal.error = "unauthorized";
+          return;
+        }
+        if (await this.ctx.storage.get("pairingRevokedAt")) {
+          removal.error = "pairing_revoked";
+          return;
+        }
+        const currentDevices = (await this.ctx.storage.get("pairedDevices")) || {};
+        removal.removed = Object.hasOwn(currentDevices, deviceId);
+        if (removal.removed) {
+          delete currentDevices[deviceId];
+          await this.ctx.storage.put("pairedDevices", currentDevices);
+        }
+        removal.deviceCount = Object.keys(currentDevices).length;
+      });
+      if (removal.error === "unauthorized") return json({ error: "unauthorized" }, 401);
+      if (removal.error === "pairing_revoked") return json({ error: "pairing_revoked" }, 410);
+      if (!removal.removed) return json({ error: "device_not_found" }, 404);
+      return json({ removed: true, deviceCount: removal.deviceCount });
+    }
+
     const devices = (await this.ctx.storage.get("pairedDevices")) || {};
 
     if (url.pathname === "/pair/list") {
