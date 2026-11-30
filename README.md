@@ -32,7 +32,7 @@ Backend:
 
 - WebRTC sử dụng STUN để tìm đường P2P. Một số mạng NAT đối xứng, firewall hoặc mạng di động có thể chặn kết nối trực tiếp.
 - Chưa có TURN relay. Không bật sản phẩm trả phí hoặc Billing tự động.
-- Chất lượng Windows ở giai đoạn đầu giới hạn PCMU/PCMA 8 kHz mono để tương thích WebRTC Android hiện tại; đây là thoại băng hẹp, chưa phù hợp truyền nhạc chất lượng cao.
+- Chất lượng Windows ở giai đoạn đầu giới hạn Opus 48 kHz mono để tương thích WebRTC Android hiện tại; đây là âm thanh băng rộng hơn, phù hợp thoại và âm thanh hệ thống thông thường.
 - Windows CI có thể biên dịch mã nguồn trên runner, nhưng cần máy Windows thật để kiểm tra loa, driver âm thanh, WASAPI loopback, VB-CABLE và độ trễ thực tế.
 - FCM chỉ là thông báo mời. Android có thể trì hoãn thông báo do hạn chế nền, pin hoặc quyền thông báo; người dùng phải chủ động chấp nhận cuộc gọi và cấp quyền micro.
 
