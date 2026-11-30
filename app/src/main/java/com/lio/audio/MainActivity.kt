@@ -205,6 +205,48 @@ class MainActivity : Activity() {
         }.withTop(20)
         root.addView(stopButton)
 
+        val callControls = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        val muteButton = Button(this).apply {
+            text = "Tắt / bật micro"
+            setOnClickListener {
+                startService(
+                    Intent(this@MainActivity, AudioCallService::class.java)
+                        .setAction(AudioCallService.ACTION_TOGGLE_MIC)
+                )
+            }
+        }
+        callControls.addView(
+            muteButton,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        val speakerButton = Button(this).apply {
+            text = "Loa / tai nghe"
+            setOnClickListener {
+                startService(
+                    Intent(this@MainActivity, AudioCallService::class.java)
+                        .setAction(AudioCallService.ACTION_TOGGLE_SPEAKER)
+                )
+            }
+        }
+        callControls.addView(
+            speakerButton,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        root.addView(callControls.withTop(8))
+
+        val retryIceButton = Button(this).apply {
+            text = "Thử khôi phục kết nối"
+            setOnClickListener {
+                startService(
+                    Intent(this@MainActivity, AudioCallService::class.java)
+                        .setAction(AudioCallService.ACTION_RESTART_ICE)
+                )
+            }
+        }.withTop(4)
+        root.addView(retryIceButton)
+
         root.addView(label(
             "Hiện tại ứng dụng truyền âm thanh micro qua WebRTC P2P. Lời mời FCM cần cấu hình bí mật máy chủ; TURN dự phòng chưa được thiết lập nên một số mạng NAT hoặc tường lửa có thể không kết nối được.",
             12f,
