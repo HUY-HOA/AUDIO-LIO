@@ -123,6 +123,16 @@ internal sealed class AudioRelaySession : IAsyncDisposable
 
         _sessionCts?.Cancel();
         try { _socket?.Abort(); } catch { }
+        if (_audioSendTask is not null)
+        {
+            try { await _audioSendTask.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { }
+            _audioSendTask = null;
+        }
+        if (_receiveTask is not null)
+        {
+            try { await _receiveTask.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { }
+            _receiveTask = null;
+        }
         try { _peer?.Close("LIO-AUDIO call ended"); } catch { }
         _peer?.Dispose();
         _peer = null;
