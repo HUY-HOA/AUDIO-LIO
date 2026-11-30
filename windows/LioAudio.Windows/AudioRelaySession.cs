@@ -302,13 +302,14 @@ internal sealed class AudioRelaySession : IAsyncDisposable
         _peer.addTrack(audioTrack);
         _peer.OnAudioFormatsNegotiated += formats =>
         {
-            var format = formats.FirstOrDefault(IsSupportedVoiceCodec);
-            if (format is null)
+            var supportedFormats = formats.Where(IsSupportedVoiceCodec).ToList();
+            if (supportedFormats.Count == 0)
             {
                 _status("Hai thiết bị không có codec âm thanh tương thích.");
                 return;
             }
 
+            var format = supportedFormats[0];
             _selectedFormat = format;
             _playbackEndpoint.SetAudioSinkFormat(format);
         };
@@ -362,7 +363,7 @@ internal sealed class AudioRelaySession : IAsyncDisposable
         var result = _peer.setRemoteDescription(new RTCSessionDescriptionInit
         {
             type = RTCSdpType.offer,
-            sdp
+            sdp = sdp
         });
         if (result != SetDescriptionResultEnum.OK)
         {
@@ -394,7 +395,7 @@ internal sealed class AudioRelaySession : IAsyncDisposable
 
         _peer.addIceCandidate(new RTCIceCandidateInit
         {
-            candidate,
+            candidate = candidate,
             sdpMid = mid,
             sdpMLineIndex = line
         });
@@ -469,12 +470,13 @@ internal sealed class AudioRelaySession : IAsyncDisposable
                     var format = _selectedFormat;
                     var peer = _peer;
                     var encoder = _encoder;
-                    if (format is null || peer is null || encoder is null || _muted) continue;
+                    if (!format.HasValue || peer is null || encoder is null || _muted) continue;
 
                     try
                     {
-                        var encoded = encoder.EncodeAudio(frame, format);
-                        var duration = (uint)Math.Max(1, format.RtpClockRate / 50);
+                        var selectedFormat = format.Value;
+                        var encoded = encoder.EncodeAudio(frame, selectedFormat);
+                        var duration = (uint)Math.Max(1, selectedFormat.RtpClockRate / 50);
                         peer.SendAudio(duration, encoded);
                     }
                     catch (Exception ex)
