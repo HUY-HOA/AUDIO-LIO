@@ -50,6 +50,7 @@ internal sealed class AudioRelaySession : IAsyncDisposable
     private bool _remoteDescriptionReady;
     private bool _iceRestartAttempted;
     private bool _shutdownCompleted;
+    private bool _remoteHangupHandled;
     private bool _muted;
     private bool _loopbackStarted;
     private bool _disposed;
@@ -106,6 +107,7 @@ internal sealed class AudioRelaySession : IAsyncDisposable
         _roomCode = roomCode.ToLowerInvariant();
         _systemAudioDevice = systemAudioDevice;
         _shutdownCompleted = false;
+        _remoteHangupHandled = false;
         _remoteDescriptionReady = false;
         _pendingRemoteCandidates.Clear();
         _sessionCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -331,10 +333,18 @@ internal sealed class AudioRelaySession : IAsyncDisposable
                 break;
 
             case "hangup":
-                _status("Thiết bị Android đã ngắt cuộc gọi.");
-                RemoteHangupReceived?.Invoke();
+            case "peer_left":
+                _status("Thiết bị bên kia đã ngắt cuộc gọi.");
+                NotifyRemoteHangup();
                 break;
         }
+    }
+
+    private void NotifyRemoteHangup()
+    {
+        if (_remoteHangupHandled) return;
+        _remoteHangupHandled = true;
+        RemoteHangupReceived?.Invoke();
     }
 
     private static List<RTCIceServer> DefaultIceServers() => new()
