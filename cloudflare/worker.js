@@ -3,6 +3,190 @@ import { DurableObject } from "cloudflare:workers";
 const ROOM_TTL_MS = 10 * 60 * 1000;
 const MAX_SIGNAL_BYTES = 64 * 1024;
 const ALLOWED_SIGNAL_TYPES = new Set(["offer", "answer", "ice", "restart-ice", "hangup"]);
+const MAX_PAIR_BODY_BYTES = 8 * 1024;
+const PAIR_ID_PATTERN = /^[a-f0-9]{32}$/;
+const PAIR_SECRET_PATTERN = /^[a-f0-9]{64}$/;
+const DEVICE_ID_PATTERN = /^[a-f0-9]{32}$/;
+const ROOM_CODE_PATTERN = /^[a-f0-9]{64}$/;
+const MAX_PAIRED_DEVICES = 2;
+let cachedFcmAccessToken = null;
+let cachedFcmAccessTokenExpiry = 0;
+
+function bytesToHex(bytes) {
+  return Array.from(bytes, (value) => value.toString(16).padStart(2, "0")).join("");
+}
+
+async function sha256Hex(value) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return bytesToHex(new Uint8Array(digest));
+}
+
+function constantTimeEqual(left, right) {
+  if (typeof left !== "string" || typeof right !== "string" || left.length !== right.length) return false;
+  let difference = 0;
+  for (let index = 0; index < left.length; index += 1) {
+    difference |= left.charCodeAt(index) ^ right.charCodeAt(index);
+  }
+  return difference === 0;
+}
+
+async function readJsonLimited(request, maxBytes = MAX_PAIR_BODY_BYTES) {
+  const declaredLength = Number(request.headers.get("content-length") || 0);
+  if (declaredLength > maxBytes) throw new Error("body_too_large");
+
+  const reader = request.body?.getReader();
+  if (!reader) return {};
+  const chunks = [];
+  let totalBytes = 0;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    totalBytes += value.byteLength;
+    if (totalBytes > maxBytes) {
+      await reader.cancel();
+      throw new Error("body_too_large");
+    }
+    chunks.push(value);
+  }
+
+  const bytes = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    const parsed = JSON.parse(new TextDecoder().decode(bytes));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("invalid_json");
+    return parsed;
+  } catch {
+    throw new Error("invalid_json");
+  }
+}
+
+function base64Url(value) {
+  const bytes = new TextEncoder().encode(value);
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+}
+
+function bytesToBase64Url(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+}
+
+async function getFcmAccessToken(serviceAccountJson) {
+  if (cachedFcmAccessToken && Date.now() < cachedFcmAccessTokenExpiry) return cachedFcmAccessToken;
+
+  let account;
+  try {
+    account = JSON.parse(serviceAccountJson);
+  } catch {
+    throw new Error("invalid_firebase_service_account_secret");
+  }
+  if (!account.client_email || !account.private_key || !account.project_id) {
+    throw new Error("incomplete_firebase_service_account_secret");
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  const header = base64Url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
+  const claims = base64Url(JSON.stringify({
+    iss: account.client_email,
+    scope: "https://www.googleapis.com/auth/firebase.messaging",
+    aud: "https://oauth2.googleapis.com/token",
+    iat: now,
+    exp: now + 3600,
+  }));
+  const unsignedJwt = `${header}.${claims}`;
+
+  const pem = account.private_key.replace(/\\n/g, "\n");
+  const encodedKey = pem
+    .replace("-----BEGIN PRIVATE KEY-----", "")
+    .replace("-----END PRIVATE KEY-----", "")
+    .replace(/\\s/g, "");
+  let keyBytes;
+  try {
+    const binary = atob(encodedKey);
+    keyBytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+  } catch {
+    throw new Error("invalid_firebase_private_key");
+  }
+
+  const signingKey = await crypto.subtle.importKey(
+    "pkcs8",
+    keyBytes,
+    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const signature = await crypto.subtle.sign(
+    "RSASSA-PKCS1-v1_5",
+    signingKey,
+    new TextEncoder().encode(unsignedJwt),
+  );
+  const assertion = `${unsignedJwt}.${bytesToBase64Url(new Uint8Array(signature))}`;
+
+  const response = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+      assertion,
+    }),
+  });
+  if (!response.ok) throw new Error("firebase_oauth_failed");
+
+  const tokenPayload = await response.json();
+  if (typeof tokenPayload.access_token !== "string" || !Number.isFinite(tokenPayload.expires_in)) {
+    throw new Error("invalid_firebase_oauth_response");
+  }
+
+  cachedFcmAccessToken = tokenPayload.access_token;
+  cachedFcmAccessTokenExpiry = Date.now() + Math.max(60, tokenPayload.expires_in - 60) * 1000;
+  return cachedFcmAccessToken;
+}
+
+async function sendFcmInvite(env, targetToken, roomCode, callerLabel) {
+  if (!env.FIREBASE_SERVICE_ACCOUNT_JSON) throw new Error("fcm_not_configured");
+  const account = JSON.parse(env.FIREBASE_SERVICE_ACCOUNT_JSON);
+  const accessToken = await getFcmAccessToken(env.FIREBASE_SERVICE_ACCOUNT_JSON);
+  const response = await fetch(
+    `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(account.project_id)}/messages:send`,
+    {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${accessToken}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        message: {
+          token: targetToken,
+          data: {
+            type: "incoming_call",
+            roomCode,
+            callerLabel: callerLabel.slice(0, 48),
+          },
+          android: {
+            priority: "HIGH",
+            ttl: "60s",
+          },
+        },
+      }),
+    },
+  );
+
+  if (response.ok) return { sent: true };
+  let payload = {};
+  try { payload = await response.json(); } catch { /* ignore provider response parse errors */ }
+  const details = payload.error?.details ?? [];
+  const unregistered = response.status === 404 ||
+    details.some((detail) => detail.errorCode === "UNREGISTERED");
+  return { sent: false, unregistered, status: response.status };
+}
+
 
 function json(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
@@ -43,6 +227,41 @@ export default {
         role: "signaling-only",
         mediaRelay: false,
       });
+    }
+
+
+    const pairMatch = url.pathname.match(/^\\/v1\\/pairings\\/([a-f0-9]{32})\\/(devices|invite)$/);
+    if (pairMatch) {
+      const pairId = pairMatch[1];
+      const endpoint = pairMatch[2];
+      const action = endpoint === "invite" ? "invite" : request.method === "GET" ? "list" : "register";
+      if ((endpoint === "invite" && request.method !== "POST") ||
+          (endpoint === "devices" && !["GET", "POST"].includes(request.method))) {
+        return json({ error: "method_not_allowed" }, 405, { allow: endpoint === "invite" ? "POST" : "GET, POST" });
+      }
+
+      const authorization = request.headers.get("authorization") || "";
+      const secret = authorization.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
+      if (!PAIR_SECRET_PATTERN.test(secret)) return json({ error: "unauthorized" }, 401);
+      const authHash = await sha256Hex(secret);
+      if (authHash.slice(0, 32) !== pairId) return json({ error: "unauthorized" }, 401);
+
+      let payload = {};
+      if (request.method !== "GET") {
+        try {
+          payload = await readJsonLimited(request);
+        } catch (error) {
+          return json({ error: error.message === "body_too_large" ? "body_too_large" : "invalid_json" },
+            error.message === "body_too_large" ? 413 : 400);
+        }
+      }
+
+      const pairingObject = env.ROOMS.getByName(`pair-${pairId}`);
+      return pairingObject.fetch(new Request(`https://pair.internal/pair/${action}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ...payload, authHash }),
+      }));
     }
 
     if (request.method === "POST" && url.pathname === "/v1/rooms") {
@@ -88,6 +307,7 @@ export class Room extends DurableObject {
 
   async fetch(request) {
     const url = new URL(request.url);
+    if (url.pathname.startsWith("/pair/")) return this.handlePairingRequest(request, url);
 
     if (url.pathname === "/init" && request.method === "POST") {
       const currentExpiry = await this.ctx.storage.get("expiresAt");
@@ -149,6 +369,116 @@ export class Room extends DurableObject {
 
     server.send(JSON.stringify({ type: "ready", role, expiresAt }));
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+
+  async handlePairingRequest(request, url) {
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return json({ error: "invalid_internal_json" }, 400);
+    }
+
+    const authHash = typeof body.authHash === "string" ? body.authHash : "";
+    if (!/^[a-f0-9]{64}$/.test(authHash)) return json({ error: "unauthorized" }, 401);
+
+    const storedHash = await this.ctx.storage.get("pairSecretHash");
+    if (!storedHash) {
+      if (url.pathname !== "/pair/register") return json({ error: "pairing_not_initialized" }, 404);
+      await this.ctx.storage.put("pairSecretHash", authHash);
+    } else if (!constantTimeEqual(storedHash, authHash)) {
+      return json({ error: "unauthorized" }, 401);
+    }
+
+    const devices = (await this.ctx.storage.get("pairedDevices")) || {};
+
+    if (url.pathname === "/pair/register") {
+      const deviceId = typeof body.deviceId === "string" ? body.deviceId : "";
+      const token = typeof body.fcmToken === "string" ? body.fcmToken : "";
+      const label = typeof body.label === "string"
+        ? body.label.replace(/[\\u0000-\\u001f\\u007f]/g, "").trim().slice(0, 48)
+        : "";
+      if (!DEVICE_ID_PATTERN.test(deviceId) || token.length < 20 || token.length > 4096 || !label) {
+        return json({ error: "invalid_device_registration" }, 400);
+      }
+
+      const deviceIds = Object.keys(devices);
+      if (!devices[deviceId] && deviceIds.length >= MAX_PAIRED_DEVICES) {
+        return json({ error: "device_limit_reached", maxDevices: MAX_PAIRED_DEVICES }, 409);
+      }
+
+      devices[deviceId] = { deviceId, token, label, updatedAt: Date.now() };
+      await this.ctx.storage.put("pairedDevices", devices);
+      return json({ registered: true, deviceCount: Object.keys(devices).length });
+    }
+
+    if (url.pathname === "/pair/list") {
+      const safeDevices = Object.values(devices).map((device) => ({
+        deviceId: device.deviceId,
+        label: device.label,
+        updatedAt: device.updatedAt,
+      }));
+      return json({ devices: safeDevices, maxDevices: MAX_PAIRED_DEVICES });
+    }
+
+    if (url.pathname === "/pair/invite") {
+      const senderId = typeof body.deviceId === "string" ? body.deviceId : "";
+      const roomCode = typeof body.roomCode === "string" ? body.roomCode : "";
+      if (!DEVICE_ID_PATTERN.test(senderId) || !ROOM_CODE_PATTERN.test(roomCode)) {
+        return json({ error: "invalid_invitation" }, 400);
+      }
+      const sender = devices[senderId];
+      if (!sender) return json({ error: "device_not_registered" }, 403);
+
+      const targets = Object.values(devices).filter((device) => device.deviceId !== senderId);
+      if (targets.length === 0) return json({ error: "no_paired_peer" }, 404);
+      if (!this.env.FIREBASE_SERVICE_ACCOUNT_JSON) return json({ error: "fcm_not_configured" }, 503);
+
+      const now = Date.now();
+      const lastInviteAt = await this.ctx.storage.get(`lastInviteAt:${senderId}`) || 0;
+      if (now - lastInviteAt < 10000) return json({ error: "invite_rate_limited" }, 429);
+      await this.ctx.storage.put(`lastInviteAt:${senderId}`, now);
+
+      let sentCount = 0;
+      let removedStale = false;
+      for (const target of targets) {
+        try {
+          const result = await sendFcmInvite(
+            this.env,
+            target.token,
+            roomCode,
+            sender.label || "LIO-AUDIO",
+          );
+          if (result.sent) {
+            sentCount += 1;
+          } else if (result.unregistered) {
+            delete devices[target.deviceId];
+            removedStale = true;
+          } else {
+            return json({ error: "fcm_delivery_failed", providerStatus: result.status }, 502);
+          }
+        } catch (error) {
+          const allowedErrors = new Set([
+            "fcm_not_configured",
+            "invalid_firebase_service_account_secret",
+            "incomplete_firebase_service_account_secret",
+            "invalid_firebase_private_key",
+            "firebase_oauth_failed",
+            "invalid_firebase_oauth_response",
+          ]);
+          return json({
+            error: allowedErrors.has(error.message) ? error.message : "fcm_delivery_failed",
+          }, 502);
+        }
+      }
+
+      if (removedStale) await this.ctx.storage.put("pairedDevices", devices);
+      if (sentCount === 0) return json({ error: "no_valid_paired_peer" }, 410);
+      return json({ sent: true, recipientCount: sentCount });
+    }
+
+    return json({ error: "not_found" }, 404);
   }
 
   async webSocketMessage(socket, message) {
