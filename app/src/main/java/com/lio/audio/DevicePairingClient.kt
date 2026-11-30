@@ -1,7 +1,6 @@
 package com.audio.lio
 
 import android.content.Context
-import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -81,9 +80,10 @@ internal object DevicePairingClient {
             return
         }
 
-        val label = (Build.MANUFACTURER + " " + Build.MODEL).trim().take(48)
+        val deviceId = getDeviceId(context)
+        val label = "Android-" + deviceId.takeLast(4)
         val body = JSONObject()
-            .put("deviceId", getDeviceId(context))
+            .put("deviceId", deviceId)
             .put("fcmToken", fcmToken)
             .put("label", label)
 
