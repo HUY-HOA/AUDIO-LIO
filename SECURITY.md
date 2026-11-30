@@ -4,10 +4,7 @@
 
 Do not publish vulnerability details, credentials, personal data, or exploit instructions in public Issues or Discussions.
 
-Submit reports privately through GitHub:
-https://github.com/HUY-HOA/AUDIO-LIO/security/advisories/new
-
-If private reporting is unavailable, enable it under **Settings → Code security and analysis → Private vulnerability reporting** before accepting sensitive reports. Include the affected version/commit, impact, and safe reproduction steps using synthetic data. Never attach live tokens, passwords, signing keys, private keys, webhook URLs, session cookies, or user data.
+When this repository is public and GitHub Private Vulnerability Reporting is enabled, use **Security → Report a vulnerability**. GitHub's private vulnerability reporting is for public repositories; it is not a reporting channel after this repository is made private. If this repository is private, do not publish details in Issues or Discussions. Contact the maintainer through an established private channel without including live credentials or customer data. Include the affected version/commit, impact, and safe reproduction steps using synthetic data.
 
 ## Safe testing
 
