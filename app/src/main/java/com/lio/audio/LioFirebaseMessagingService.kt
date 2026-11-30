@@ -21,12 +21,13 @@ class LioFirebaseMessagingService : FirebaseMessagingService() {
     override fun onNewToken(token: String) {
         super.onNewToken(token)
         // The token is an address for this app installation, not an account password.
-        // It remains local until the device-pairing registry and server-side FCM sender
-        // are configured. Never write service-account credentials into the Android app.
+        // If this installation has a pairing code, refresh its server-side device registration.
+        // Never write service-account credentials into the Android app.
         getSharedPreferences("lio_audio_state", Context.MODE_PRIVATE)
             .edit()
             .putString("fcm_token", token)
             .apply()
+        DevicePairingClient.registerDevice(this, token)
         Log.i(TAG, "FCM registration token refreshed")
     }
 
@@ -41,10 +42,11 @@ class LioFirebaseMessagingService : FirebaseMessagingService() {
             return
         }
 
-        showIncomingCallNotification(roomCode)
+        val callerLabel = data["callerLabel"].orEmpty().filter { it.code >= 32 && it.code != 127 }.take(48)
+        showIncomingCallNotification(roomCode, callerLabel)
     }
 
-    private fun showIncomingCallNotification(roomCode: String) {
+    private fun showIncomingCallNotification(roomCode: String, callerLabel: String) {
         createNotificationChannel()
 
         val openIntent = Intent(this, MainActivity::class.java).apply {
@@ -67,7 +69,7 @@ class LioFirebaseMessagingService : FirebaseMessagingService() {
 
         val notification = builder
             .setSmallIcon(R.drawable.ic_audio_notification)
-            .setContentTitle("LIO-AUDIO – Có lời mời kết nối")
+            .setContentTitle(if (callerLabel.isBlank()) "LIO-AUDIO – Có lời mời kết nối" else "LIO-AUDIO – Cuộc gọi từ " + callerLabel)
             .setContentText("Nhấn để mở ứng dụng và tham gia kết nối âm thanh.")
             .setCategory(Notification.CATEGORY_CALL)
             .setAutoCancel(true)

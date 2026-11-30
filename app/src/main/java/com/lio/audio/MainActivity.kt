@@ -2,6 +2,7 @@ package com.audio.lio
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.BroadcastReceiver
 import android.content.ClipboardManager
 import android.content.ClipData
@@ -32,6 +33,8 @@ class MainActivity : Activity() {
     private lateinit var roomCodeInput: EditText
     private lateinit var createButton: Button
     private lateinit var joinButton: Button
+    private lateinit var pairingCodeInput: EditText
+    private lateinit var pairingStatusText: TextView
 
     private var pendingAction: (() -> Unit)? = null
 
@@ -61,6 +64,94 @@ class MainActivity : Activity() {
 
         root.addView(label("LIO-AUDIO", 28f, primaryText, true))
         root.addView(label("Kết nối âm thanh riêng tư qua Internet", 14f, secondaryText, false).withTop(6))
+
+        root.addView(label("GHÉP ĐÔI HAI ĐIỆN THOẠI", 12f, secondaryText, true).withTop(22))
+        pairingCodeInput = EditText(this).apply {
+            hint = "Mã ghép đôi 96 ký tự"
+            textSize = 12f
+            setTextColor(primaryText)
+            setHintTextColor(secondaryText)
+            setSingleLine(true)
+            setSelectAllOnFocus(true)
+            setBackgroundColor(panelBackground)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        }
+        root.addView(pairingCodeInput.withTop(8))
+
+        val pairingButtons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        val createOrCopyPairingButton = Button(this).apply {
+            text = "Tạo / sao chép mã"
+            setOnClickListener {
+                val code = DevicePairingClient.currentPairingCode(this@MainActivity)
+                    ?: runCatching { DevicePairingClient.createPairingCode(this@MainActivity) }.getOrNull()
+                if (code == null) {
+                    pairingStatusText.text = "Không tạo được mã bảo mật trên thiết bị này."
+                } else {
+                    pairingCodeInput.setText(code)
+                    val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("LIO-AUDIO pairing code", code))
+                    pairingStatusText.text = "Đã sao chép mã. Nhập mã này trên điện thoại thứ hai."
+                    registerCurrentDevice()
+                }
+            }
+        }
+        pairingButtons.addView(
+            createOrCopyPairingButton,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        val savePairingButton = Button(this).apply {
+            text = "Lưu mã"
+            setOnClickListener {
+                val imported = DevicePairingClient.importPairingCode(
+                    this@MainActivity,
+                    pairingCodeInput.text.toString(),
+                )
+                if (!imported) {
+                    pairingStatusText.text = "Mã ghép đôi không hợp lệ. Hãy dán đầy đủ mã từ điện thoại thứ nhất."
+                } else {
+                    pairingStatusText.text = "Đã lưu mã an toàn. Đang đăng ký điện thoại này…"
+                    registerCurrentDevice()
+                }
+            }
+        }
+        pairingButtons.addView(
+            savePairingButton,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        root.addView(pairingButtons.withTop(4))
+
+        val pairingManagementButtons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        val managePairingButton = Button(this).apply {
+            text = "Thiết bị đã ghép"
+            setOnClickListener { showPairedDevices() }
+        }
+        pairingManagementButtons.addView(
+            managePairingButton,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        val rotatePairingButton = Button(this).apply {
+            text = "Đổi mã ghép đôi"
+            setOnClickListener { confirmPairingCodeRotation() }
+        }
+        pairingManagementButtons.addView(
+            rotatePairingButton,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        root.addView(pairingManagementButtons.withTop(4))
+
+        pairingStatusText = label(
+            "Tạo mã trên điện thoại thứ nhất, sau đó nhập mã đó trên điện thoại thứ hai. Mỗi mã chỉ ghép tối đa 2 thiết bị.",
+            12f,
+            secondaryText,
+            false,
+        ).withTop(4)
+        root.addView(pairingStatusText)
 
         val statusPanel = panel().apply {
             addView(label("TRẠNG THÁI", 11f, secondaryText, true))
@@ -136,8 +227,50 @@ class MainActivity : Activity() {
         }.withTop(20)
         root.addView(stopButton)
 
+        val callControls = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        val muteButton = Button(this).apply {
+            text = "Tắt / bật micro"
+            setOnClickListener {
+                startService(
+                    Intent(this@MainActivity, AudioCallService::class.java)
+                        .setAction(AudioCallService.ACTION_TOGGLE_MIC)
+                )
+            }
+        }
+        callControls.addView(
+            muteButton,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        val speakerButton = Button(this).apply {
+            text = "Loa / tai nghe"
+            setOnClickListener {
+                startService(
+                    Intent(this@MainActivity, AudioCallService::class.java)
+                        .setAction(AudioCallService.ACTION_TOGGLE_SPEAKER)
+                )
+            }
+        }
+        callControls.addView(
+            speakerButton,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        root.addView(callControls.withTop(8))
+
+        val retryIceButton = Button(this).apply {
+            text = "Thử khôi phục kết nối"
+            setOnClickListener {
+                startService(
+                    Intent(this@MainActivity, AudioCallService::class.java)
+                        .setAction(AudioCallService.ACTION_RESTART_ICE)
+                )
+            }
+        }.withTop(4)
+        root.addView(retryIceButton)
+
         root.addView(label(
-            "Lưu ý: phiên bản này dùng STUN và P2P. Một số mạng di động, NAT đối xứng hoặc tường lửa có thể chặn kết nối trực tiếp. TURN dự phòng và FCM sẽ được bổ sung ở giai đoạn tiếp theo.",
+            "Hiện tại ứng dụng truyền âm thanh micro qua WebRTC P2P. Lời mời FCM cần cấu hình bí mật máy chủ; TURN dự phòng chưa được thiết lập nên một số mạng NAT hoặc tường lửa có thể không kết nối được.",
             12f,
             secondaryText,
             false
@@ -181,15 +314,117 @@ class MainActivity : Activity() {
     }
 
     private fun captureFcmToken() {
-        // Keep the current token locally. Cloudflare registration is enabled
-        // after the server-side FCM endpoint and service-account secret are configured.
+        registerCurrentDevice()
+    }
+
+    private fun registerCurrentDevice() {
         FirebaseMessaging.getInstance().token
             .addOnSuccessListener { token ->
                 getSharedPreferences("lio_audio_state", MODE_PRIVATE)
                     .edit()
                     .putString("fcm_token", token)
                     .apply()
+                DevicePairingClient.registerDevice(this, token) { message ->
+                    runOnUiThread {
+                        if (::pairingStatusText.isInitialized) pairingStatusText.text = message
+                    }
+                }
             }
+            .addOnFailureListener {
+                pairingStatusText.text = "Chưa lấy được token thông báo. Hãy kiểm tra kết nối Firebase."
+            }
+    }
+
+    private fun showPairedDevices() {
+        pairingStatusText.text = "Đang tải danh sách thiết bị đã ghép đôi…"
+        DevicePairingClient.listDevices(this) { devices, error ->
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (devices == null) {
+                    pairingStatusText.text = error ?: "Không tải được danh sách thiết bị."
+                    return@runOnUiThread
+                }
+                if (devices.isEmpty()) {
+                    pairingStatusText.text = "Chưa có thiết bị nào được đăng ký."
+                    AlertDialog.Builder(this)
+                        .setTitle("Thiết bị đã ghép")
+                        .setMessage("Chưa có điện thoại nào được đăng ký với mã ghép đôi hiện tại.")
+                        .setPositiveButton("Đóng", null)
+                        .show()
+                    return@runOnUiThread
+                }
+
+                val currentDeviceId = DevicePairingClient.currentDeviceId(this)
+                val labels = devices.map { device ->
+                    device.label + if (device.deviceId == currentDeviceId) " (điện thoại này)" else ""
+                }.toTypedArray()
+                AlertDialog.Builder(this)
+                    .setTitle("Thiết bị đã ghép (${devices.size}/2)")
+                    .setItems(labels) { _, index ->
+                        val selected = devices[index]
+                        val isCurrentDevice = selected.deviceId == currentDeviceId
+                        AlertDialog.Builder(this)
+                            .setTitle("Thu hồi thiết bị?")
+                            .setMessage(
+                                if (isCurrentDevice)
+                                    "Điện thoại này sẽ bị xóa khỏi nhóm ghép đôi và mã lưu trên máy sẽ bị xóa."
+                                else
+                                    "Điện thoại ${selected.label} sẽ không thể tiếp tục nhận lời mời từ nhóm này."
+                            )
+                            .setNegativeButton("Hủy", null)
+                            .setPositiveButton("Thu hồi") { _, _ ->
+                                pairingStatusText.text = "Đang thu hồi thiết bị…"
+                                DevicePairingClient.removeDevice(this, selected.deviceId) { success, message ->
+                                    runOnUiThread {
+                                        if (success && isCurrentDevice) {
+                                            DevicePairingClient.clearLocalPairing(this)
+                                            pairingCodeInput.setText("")
+                                            pairingStatusText.text = "Đã rời nhóm ghép đôi trên điện thoại này."
+                                        } else {
+                                            pairingStatusText.text = message
+                                        }
+                                    }
+                                }
+                            }
+                            .show()
+                    }
+                    .setPositiveButton("Đóng", null)
+                    .show()
+            }
+        }
+    }
+
+    private fun confirmPairingCodeRotation() {
+        AlertDialog.Builder(this)
+            .setTitle("Đổi mã ghép đôi?")
+            .setMessage(
+                "Mã hiện tại sẽ bị thu hồi trên máy chủ. Điện thoại còn lại phải nhập mã mới để tiếp tục nhận lời mời."
+            )
+            .setNegativeButton("Hủy", null)
+            .setPositiveButton("Đổi mã") { _, _ ->
+                pairingStatusText.text = "Đang thu hồi mã cũ…"
+                FirebaseMessaging.getInstance().token
+                    .addOnSuccessListener { token ->
+                        DevicePairingClient.rotatePairingCode(this, token) { newCode, message ->
+                            runOnUiThread {
+                                if (newCode != null) {
+                                    pairingCodeInput.setText(newCode)
+                                    val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                                    clipboard.setPrimaryClip(
+                                        ClipData.newPlainText("LIO-AUDIO pairing code", newCode)
+                                    )
+                                    pairingStatusText.text = message + " Mã mới đã được sao chép."
+                                } else {
+                                    pairingStatusText.text = message
+                                }
+                            }
+                        }
+                    }
+                    .addOnFailureListener {
+                        pairingStatusText.text = "Không lấy được token FCM; mã cũ vẫn được giữ."
+                    }
+            }
+            .show()
     }
 
     private fun requestNotificationPermission() {

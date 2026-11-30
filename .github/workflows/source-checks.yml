@@ -1,0 +1,31 @@
+name: LIO-AUDIO source checks
+
+on:
+  push:
+    branches:
+      - feature/device-pairing-fcm
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  worker-syntax:
+    name: Cloudflare Worker syntax
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout without persisted credentials
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Check Worker JavaScript syntax
+        run: node --input-type=module --check < cloudflare/worker.js
+      - name: Test Worker pairing, revocation and rate limits
+        run: node --test cloudflare/worker.test.mjs

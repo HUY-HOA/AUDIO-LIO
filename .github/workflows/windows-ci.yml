@@ -1,0 +1,80 @@
+name: LIO-AUDIO Windows desktop build
+
+on:
+  push:
+    branches:
+      - feature/device-pairing-fcm
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  windows-build:
+    name: Build Windows desktop source
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout without persisted credentials
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Restore Windows project
+        run: dotnet restore windows/LioAudio.Windows/LioAudio.Windows.csproj
+      - name: Build Windows project
+        run: dotnet build windows/LioAudio.Windows/LioAudio.Windows.csproj --configuration Release --no-restore
+      - name: Publish self-contained Windows x64 app
+        run: dotnet publish windows/LioAudio.Windows/LioAudio.Windows.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=false -o artifacts/LIO-AUDIO-win-x64
+      - name: Install pinned Obfuscar tool
+        run: dotnet tool install --global Obfuscar.GlobalTool --version 3.0.0-beta.22
+
+      - name: Obfuscate internal Windows application code
+        shell: pwsh
+        run: |
+          $publish = (Resolve-Path "artifacts/LIO-AUDIO-win-x64").Path
+          $output = Join-Path $env:RUNNER_TEMP "LIO-AUDIO-obfuscated"
+          $log = Join-Path $env:RUNNER_TEMP "LIO-AUDIO-obfuscar.log"
+          $config = Join-Path $env:RUNNER_TEMP "LIO-AUDIO-obfuscar.xml"
+          New-Item -ItemType Directory -Path $output -Force | Out-Null
+
+          @"
+          <?xml version="1.0" encoding="utf-8"?>
+          <Obfuscator>
+            <Var name="InPath" value="$publish" />
+            <Var name="OutPath" value="$output" />
+            <Var name="LogFile" value="$log" />
+            <Var name="KeepPublicApi" value="true" />
+            <Var name="HidePrivateApi" value="true" />
+            <Var name="RenameProperties" value="false" />
+            <Var name="RenameEvents" value="false" />
+            <Var name="RenameFields" value="false" />
+            <Var name="HideStrings" value="false" />
+            <Var name="OptimizeMethods" value="false" />
+            <Var name="ReuseNames" value="false" />
+            <Module file="$publish\LIO-AUDIO.dll" />
+          </Obfuscator>
+          "@ | Set-Content -LiteralPath $config -Encoding utf8
+
+          obfuscar.console $config
+          $obfuscatedAssembly = Join-Path $output "LIO-AUDIO.dll"
+          if (-not (Test-Path -LiteralPath $obfuscatedAssembly)) {
+            throw "Obfuscar did not produce LIO-AUDIO.dll."
+          }
+          Copy-Item -LiteralPath $obfuscatedAssembly -Destination (Join-Path $publish "LIO-AUDIO.dll") -Force
+          if ((Get-FileHash -Algorithm SHA256 -LiteralPath $obfuscatedAssembly).Hash -ne (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $publish "LIO-AUDIO.dll")).Hash) {
+            throw "The obfuscated assembly was not copied into the publish folder."
+          }
+
+      - name: Upload Windows app package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: LIO-AUDIO-Windows-win-x64
+          path: artifacts/LIO-AUDIO-win-x64/
+          if-no-files-found: error
+          retention-days: 14
