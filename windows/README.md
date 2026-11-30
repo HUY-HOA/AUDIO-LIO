@@ -37,11 +37,14 @@ LIO-AUDIO does not install or modify audio drivers. The virtual audio cable is a
 - The app uses PCMU/PCMA at 8 kHz in this first Windows milestone. This is intentionally interoperable with the Android WebRTC audio codecs, but is 48 kHz mono Opus; actual perceived quality still depends on capture device, network and CPU.
 - Windows runtime audio and virtual-cable routing still need testing on a physical Windows PC.
 
-## Build
+## Build and Windows package
 
 Run these commands in PowerShell:
 
     dotnet restore windows/LioAudio.Windows/LioAudio.Windows.csproj
     dotnet build windows/LioAudio.Windows/LioAudio.Windows.csproj -c Release
+    dotnet publish windows/LioAudio.Windows/LioAudio.Windows.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
 
-GitHub Actions builds this project on a Windows runner. This does not create an Android APK.
+GitHub Actions runs the Windows build and publishes a self-contained Windows x64 artifact named `LIO-AUDIO-Windows-win-x64`. To retrieve it, open the repository's **Actions** page, select the latest **LIO-AUDIO Windows desktop build** run, and download that artifact. The current workflow retains artifacts for 14 days.
+
+This Windows artifact does not create an Android APK. It is a CI package and still needs real Windows audio-device testing.
