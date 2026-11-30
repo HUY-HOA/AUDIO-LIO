@@ -140,6 +140,8 @@ class AudioCallService : Service() {
                 saveRoomCode(code)
                 emitStatus("Đã tạo mã. Đang mở kết nối…", code)
                 openSignalingSocket(code)
+                val inviteStatus = DevicePairingClient.sendInviteBlocking(applicationContext, code)
+                if (inviteStatus != null) emitStatus("Đã tạo mã. " + inviteStatus, code)
             }
         } catch (error: Exception) {
             Log.e(TAG, "Unable to create room", error)
