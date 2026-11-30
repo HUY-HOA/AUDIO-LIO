@@ -315,3 +315,33 @@ test("invitation fails explicitly when FCM credentials are not configured", asyn
   assert.equal(unknownSender.status, 403);
   assert.equal((await unknownSender.json()).error, "device_not_registered");
 });
+
+test("closing one peer notifies the remaining signaling socket", async () => {
+  const sentPackets = [];
+  const survivor = {
+    readyState: 1,
+    send: (packet) => sentPackets.push(packet),
+    close() {},
+  };
+  const closedSocket = {
+    readyState: 3,
+    close() {},
+  };
+  const storage = new MemoryStorage();
+  const ctx = {
+    storage,
+    blockConcurrencyWhile: (callback) => callback(),
+    setWebSocketAutoResponse() {},
+    getWebSockets: () => [survivor],
+    acceptWebSocket() {},
+  };
+  const room = new workerModule.Room(ctx, {});
+
+  await room.webSocketClose(closedSocket, 1006, "unexpected disconnect");
+
+  assert.equal(sentPackets.length, 1);
+  const packet = JSON.parse(sentPackets[0]);
+  assert.equal(packet.type, "peer_left");
+  assert.equal(Number.isFinite(packet.sentAt), true);
+  assert.equal(Number.isFinite(await storage.get("expiresAt")), true);
+});
