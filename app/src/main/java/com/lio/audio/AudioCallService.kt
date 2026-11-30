@@ -57,6 +57,7 @@ class AudioCallService : Service() {
     }
 
     private val executor = Executors.newSingleThreadExecutor()
+    private val inviteExecutor = Executors.newSingleThreadExecutor()
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
@@ -140,8 +141,16 @@ class AudioCallService : Service() {
                 saveRoomCode(code)
                 emitStatus("Đã tạo mã. Đang mở kết nối…", code)
                 openSignalingSocket(code)
-                val inviteStatus = DevicePairingClient.sendInviteBlocking(applicationContext, code)
-                if (inviteStatus != null) emitStatus("Đã tạo mã. " + inviteStatus, code)
+                inviteExecutor.execute {
+                    val inviteStatus = DevicePairingClient.sendInviteBlocking(applicationContext, code)
+                    if (inviteStatus != null) {
+                        executor.execute {
+                            if (!stopped && currentRoomCode == code) {
+                                emitStatus("Đã tạo mã. " + inviteStatus, code)
+                            }
+                        }
+                    }
+                }
             }
         } catch (error: Exception) {
             Log.e(TAG, "Unable to create room", error)
@@ -562,6 +571,7 @@ class AudioCallService : Service() {
             audioManager?.isSpeakerphoneOn = false
             audioManager?.mode = AudioManager.MODE_NORMAL
         }
+        inviteExecutor.shutdownNow()
         executor.shutdownNow()
         httpClient.dispatcher.executorService.shutdown()
         super.onDestroy()
