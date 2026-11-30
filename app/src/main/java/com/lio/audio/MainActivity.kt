@@ -206,7 +206,7 @@ class MainActivity : Activity() {
         root.addView(stopButton)
 
         root.addView(label(
-            "Lưu ý: phiên bản này dùng STUN và P2P. Một số mạng di động, NAT đối xứng hoặc tường lửa có thể chặn kết nối trực tiếp. TURN dự phòng và FCM sẽ được bổ sung ở giai đoạn tiếp theo.",
+            "Hiện tại ứng dụng truyền âm thanh micro qua WebRTC P2P. Lời mời FCM cần cấu hình bí mật máy chủ; TURN dự phòng chưa được thiết lập nên một số mạng NAT hoặc tường lửa có thể không kết nối được.",
             12f,
             secondaryText,
             false
