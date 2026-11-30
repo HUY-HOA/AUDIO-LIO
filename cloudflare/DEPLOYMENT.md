@@ -29,6 +29,16 @@ Before FCM invitation delivery can work, configure a Worker Secret:
 
 Never put this service-account JSON in the repository, the Android app, or `google-services.json`. Follow `docs/FCM-SETUP.md` for setup instructions.
 
+## Optional Coturn TURN support
+
+STUN remains the default and no TURN relay is active by default. If a coturn-compatible TURN server is available later, the Worker can issue time-limited REST credentials per room:
+
+- Set the non-secret Worker variable `TURN_SERVER_URLS` to a comma-separated list such as `turn:turn.example.net:3478?transport=udp,turns:turn.example.net:5349?transport=tcp`.
+- Add the Worker Secret `TURN_SHARED_SECRET` using the coturn `static-auth-secret` value. Use a randomly generated secret of at least 16 characters.
+- The Worker creates a username with a 24-hour expiry and an HMAC-SHA1 credential. The shared secret itself is never sent to Android or Windows.
+- The room stores the resulting ICE server list and includes it in the WebSocket `ready` packet so both endpoints use the same short-lived credentials.
+
+Do not set these variables until a TURN server is available and authorized. TURN relays media and may incur bandwidth or hosting costs; this project does not enable Billing or provision a TURN server automatically.
 ## Network and billing
 
 The deployed service currently acts as signalling only; it does not receive or relay audio. WebRTC attempts direct P2P using Cloudflare's public STUN service. TURN is not configured and may require paid relay bandwidth. Do not enable paid products or billing as part of this project without explicit owner approval.
