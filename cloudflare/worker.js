@@ -182,8 +182,7 @@ async function sendFcmInvite(env, targetToken, roomCode, callerLabel) {
   let payload = {};
   try { payload = await response.json(); } catch { /* ignore provider response parse errors */ }
   const details = payload.error?.details ?? [];
-  const unregistered = response.status === 404 ||
-    details.some((detail) => detail.errorCode === "UNREGISTERED");
+  const unregistered = details.some((detail) => detail.errorCode === "UNREGISTERED");
   return { sent: false, unregistered, status: response.status };
 }
 
