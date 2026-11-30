@@ -49,8 +49,10 @@ The notification never starts microphone capture automatically. Android micropho
 
 ## Worker endpoints
 
-- `POST /v1/pairings/{pairId}/devices`: register/update the calling phone's FCM token.
+- `POST /v1/pairings/{pairId}/devices`: register/update this phone's FCM token.
 - `GET /v1/pairings/{pairId}/devices`: list paired device labels and IDs (never FCM tokens).
+- `DELETE /v1/pairings/{pairId}/devices`: revoke one registered device ID.
+- `DELETE /v1/pairings/{pairId}`: revoke the entire pairing code permanently; the owner can then generate a new code.
 - `POST /v1/pairings/{pairId}/invite`: send a call invitation to the other registered device.
 
 All endpoints require `Authorization: Bearer <pair-secret>` over HTTPS. Pair IDs are derived from the SHA-256 hash of the secret. The Worker checks the full hash before allowing a request. Invitations are rate limited per device.
@@ -62,5 +64,7 @@ All endpoints require `Authorization: Bearer <pair-secret>` over HTTPS. Pair IDs
 - The Cloudflare secret `FIREBASE_SERVICE_ACCOUNT_JSON` must be configured before FCM sending works.
 - FCM delivery is best effort; Android battery restrictions, notification permission, and network conditions can delay or suppress notifications.
 - The receiving user still needs to accept the invitation.
-- Device removal, pairing-code rotation, and stale-device management UI are not included yet.
+- The Android app can list registered phones, revoke one installation, or revoke the whole pairing code and generate a replacement.
+- Individual revocation blocks that installation ID from registering again under the same pairing code. Rotating the pairing code invalidates both phones' old credentials.
+- A phone that is removed must be paired again with a newly generated code. Do not treat the shared pairing code as a multi-user identity system.
 - No TURN relay is configured. Some NAT/firewall combinations may still prevent direct P2P audio.
