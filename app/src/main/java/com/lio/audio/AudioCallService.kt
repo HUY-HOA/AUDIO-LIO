@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.media.AudioManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.util.Log
 import org.json.JSONObject
 import org.webrtc.AudioSource
@@ -81,6 +82,7 @@ class AudioCallService : Service() {
     private var speakerphoneEnabled = true
     private var iceRestartAttempted = false
     private var audioManager: AudioManager? = null
+    private var callWakeLock: PowerManager.WakeLock? = null
     private var currentRoomCode: String? = null
     private var roomRole: String? = null
 
@@ -114,6 +116,7 @@ class AudioCallService : Service() {
             ACTION_CREATE, ACTION_JOIN -> {
                 try {
                     startForegroundCompat()
+                    acquireCallWakeLock()
                 } catch (error: SecurityException) {
                     emitStatus("Android chưa cấp quyền micro hoặc không cho phép chạy âm thanh nền.")
                     stopSelf()
@@ -423,6 +426,7 @@ class AudioCallService : Service() {
             emitStatus("PeerConnection chưa sẵn sàng.")
             return
         }
+        remoteDescriptionReady = false
         peer.setRemoteDescription(object : SdpObserver {
             override fun onSetSuccess() {
                 executor.execute {
@@ -490,6 +494,26 @@ class AudioCallService : Service() {
         emitStatus("Đang gửi yêu cầu khôi phục ICE…", currentRoomCode)
     }
 
+    private fun acquireCallWakeLock() {
+        runCatching {
+            val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+            val wakeLock = callWakeLock ?: powerManager.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK,
+                "LIO-AUDIO:ActiveCall"
+            ).also { callWakeLock = it }
+            if (!wakeLock.isHeld) {
+                // Bound the lock as a safeguard; normal call teardown releases it earlier.
+                wakeLock.acquire(TimeUnit.HOURS.toMillis(4))
+            }
+        }.onFailure { Log.w(TAG, "Could not acquire call wake lock", it) }
+    }
+
+    private fun releaseCallWakeLock() {
+        runCatching {
+            callWakeLock?.let { if (it.isHeld) it.release() }
+        }.onFailure { Log.w(TAG, "Could not release call wake lock", it) }
+    }
+
     private fun configureAudioRoute() {
         runCatching {
             audioManager?.mode = AudioManager.MODE_IN_COMMUNICATION
@@ -533,6 +557,7 @@ class AudioCallService : Service() {
             audioManager?.mode = AudioManager.MODE_NORMAL
         }
 
+        releaseCallWakeLock()
         emitStatus(message)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -646,6 +671,7 @@ class AudioCallService : Service() {
             audioManager?.isSpeakerphoneOn = false
             audioManager?.mode = AudioManager.MODE_NORMAL
         }
+        releaseCallWakeLock()
         inviteExecutor.shutdownNow()
         executor.shutdownNow()
         httpClient.dispatcher.executorService.shutdown()
