@@ -75,6 +75,7 @@ class AudioCallService : Service() {
     private var audioSource: AudioSource? = null
     private var localAudioTrack: AudioTrack? = null
     private var peerConnection: PeerConnection? = null
+    private var iceServers: List<PeerConnection.IceServer> = emptyList()
     private val pendingRemoteCandidates = mutableListOf<IceCandidate>()
     private var remoteDescriptionReady = false
     private var stopped = false
@@ -236,6 +237,7 @@ class AudioCallService : Service() {
         when (packet.optString("type")) {
             "ready" -> {
                 roomRole = packet.optString("role")
+                iceServers = parseIceServers(packet.optJSONArray("iceServers"))
                 initializePeerConnection()
                 if (roomRole == "offerer") {
                     emitStatus("Đã tạo phòng. Đang chờ thiết bị còn lại tham gia…", currentRoomCode)
@@ -275,6 +277,37 @@ class AudioCallService : Service() {
         }
     }
 
+    private fun parseIceServers(items: org.json.JSONArray?): List<PeerConnection.IceServer> {
+        if (items == null) return emptyList()
+        val result = mutableListOf<PeerConnection.IceServer>()
+        for (index in 0 until items.length()) {
+            val item = items.optJSONObject(index) ?: continue
+            val urls = mutableListOf<String>()
+            val urlArray = item.optJSONArray("urls")
+            if (urlArray != null) {
+                for (urlIndex in 0 until urlArray.length()) {
+                    val url = urlArray.optString(urlIndex).trim()
+                    if (url.startsWith("stun:", true) || url.startsWith("turn:", true) || url.startsWith("turns:", true)) {
+                        urls.add(url)
+                    }
+                }
+            } else {
+                val url = item.optString("urls").trim()
+                if (url.startsWith("stun:", true) || url.startsWith("turn:", true) || url.startsWith("turns:", true)) {
+                    urls.add(url)
+                }
+            }
+            val username = item.optString("username")
+            val credential = item.optString("credential")
+            for (url in urls) {
+                val builder = PeerConnection.IceServer.builder(url)
+                if (username.isNotBlank()) builder.setUsername(username)
+                if (credential.isNotBlank()) builder.setPassword(credential)
+                result.add(builder.createIceServer())
+            }
+        }
+        return result
+    }
     private fun initializePeerConnection() {
         if (peerConnection != null) return
         try {
@@ -293,9 +326,12 @@ class AudioCallService : Service() {
                 .setAudioDeviceModule(audioModule)
                 .createPeerConnectionFactory()
 
-            val iceServer = PeerConnection.IceServer.builder("stun:stun.cloudflare.com:3478")
-                .createIceServer()
-            val configuration = PeerConnection.RTCConfiguration(listOf(iceServer)).apply {
+            if (iceServers.isEmpty()) {
+                iceServers = listOf(
+                    PeerConnection.IceServer.builder("stun:stun.cloudflare.com:3478").createIceServer()
+                )
+            }
+            val configuration = PeerConnection.RTCConfiguration(iceServers).apply {
                 sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
                 continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
             }
@@ -551,6 +587,7 @@ class AudioCallService : Service() {
         iceRestartAttempted = false
         currentRoomCode = null
         roomRole = null
+        iceServers = emptyList()
         runCatching {
             @Suppress("DEPRECATION")
             audioManager?.isSpeakerphoneOn = false
