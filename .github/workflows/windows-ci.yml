@@ -26,3 +26,12 @@ jobs:
         run: dotnet restore windows/LioAudio.Windows/LioAudio.Windows.csproj
       - name: Build Windows project
         run: dotnet build windows/LioAudio.Windows/LioAudio.Windows.csproj --configuration Release --no-restore
+      - name: Publish self-contained Windows x64 app
+        run: dotnet publish windows/LioAudio.Windows/LioAudio.Windows.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o artifacts/LIO-AUDIO-win-x64
+      - name: Upload Windows app package
+        uses: actions/upload-artifact@v4
+        with:
+          name: LIO-AUDIO-Windows-win-x64
+          path: artifacts/LIO-AUDIO-win-x64/
+          if-no-files-found: error
+          retention-days: 14
