@@ -11,6 +11,7 @@ The Windows companion is a native WinForms application targeting Windows 10 1809
 - Sends audio to Android using Opus at 48 kHz mono.
 - Receives Android microphone audio and plays it through a selectable Windows output device.
 - Provides mute, create/join and hang-up controls.
+- Handles explicit hang-up and unexpected peer signaling disconnects, then releases the Windows audio session.
 
 ## First use
 
