@@ -8,7 +8,7 @@ The Windows companion is a native WinForms application targeting Windows 10 1809
 - Creates a room on the Windows side or joins a 64-character room code created on Android.
 - Uses SIPSorcery WebRTC and STUN for peer connectivity.
 - Captures the selected Windows output mix using NAudio 3 WASAPI loopback (with a separate selector for the Android return-audio output device).
-- Sends audio to Android using PCMU/PCMA at 8 kHz mono.
+- Sends audio to Android using Opus at 48 kHz mono.
 - Receives Android microphone audio and plays it through a selectable Windows output device.
 - Provides mute, create/join and hang-up controls.
 
@@ -34,7 +34,7 @@ LIO-AUDIO does not install or modify audio drivers. The virtual audio cable is a
 
 - The current signalling service provides STUN only; it does not relay media.
 - Direct P2P can fail behind restrictive NATs or firewalls. TURN fallback is not configured.
-- The app uses PCMU/PCMA at 8 kHz in this first Windows milestone. This is intentionally interoperable with the Android WebRTC audio codecs, but is narrowband rather than hi-fi music quality.
+- The app uses PCMU/PCMA at 8 kHz in this first Windows milestone. This is intentionally interoperable with the Android WebRTC audio codecs, but is 48 kHz mono Opus; actual perceived quality still depends on capture device, network and CPU.
 - Windows runtime audio and virtual-cable routing still need testing on a physical Windows PC.
 
 ## Build
