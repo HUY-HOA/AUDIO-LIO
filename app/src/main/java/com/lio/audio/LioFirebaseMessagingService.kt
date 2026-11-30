@@ -21,8 +21,8 @@ class LioFirebaseMessagingService : FirebaseMessagingService() {
     override fun onNewToken(token: String) {
         super.onNewToken(token)
         // The token is an address for this app installation, not an account password.
-        // It remains local until the device-pairing registry and server-side FCM sender
-        // are configured. Never write service-account credentials into the Android app.
+        // If this installation has a pairing code, refresh its server-side device registration.
+        // Never write service-account credentials into the Android app.
         getSharedPreferences("lio_audio_state", Context.MODE_PRIVATE)
             .edit()
             .putString("fcm_token", token)
