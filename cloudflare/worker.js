@@ -730,6 +730,15 @@ export class Room extends DurableObject {
 
     const remainingOpenSockets = this.ctx.getWebSockets()
       .filter((candidate) => candidate.readyState === WebSocket.OPEN);
+    if (remainingOpenSockets.length === 1) {
+      // Notify the surviving peer when the other app disappears without an
+      // explicit hangup packet (for example, process termination or network loss).
+      try {
+        remainingOpenSockets[0].send(JSON.stringify({ type: "peer_left", sentAt: Date.now() }));
+      } catch {
+        // The peer may be closing at the same time.
+      }
+    }
     if (remainingOpenSockets.length < 2) {
       const expiresAt = Date.now() + ROOM_TTL_MS;
       await this.ctx.storage.put("expiresAt", expiresAt);
