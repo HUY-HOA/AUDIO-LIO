@@ -291,3 +291,27 @@ test("room creation rejects malformed and oversized JSON bodies", async () => {
   );
   assert.equal(oversized.status, 413);
 });
+
+test("invitation fails explicitly when FCM credentials are not configured", async () => {
+  const env = makeEnv();
+  const identity = await makePairIdentity("e".repeat(64));
+  const senderId = "8".repeat(32);
+  const targetId = "9".repeat(32);
+
+  assert.equal((await register(env, identity, device(senderId))).status, 200);
+  assert.equal((await register(env, identity, device(targetId))).status, 200);
+
+  const invite = await pairingRequest(env, identity, "/invite", "POST", {
+    deviceId: senderId,
+    roomCode: "a".repeat(64),
+  });
+  assert.equal(invite.status, 503);
+  assert.equal((await invite.json()).error, "fcm_not_configured");
+
+  const unknownSender = await pairingRequest(env, identity, "/invite", "POST", {
+    deviceId: "b".repeat(32),
+    roomCode: "c".repeat(64),
+  });
+  assert.equal(unknownSender.status, 403);
+  assert.equal((await unknownSender.json()).error, "device_not_registered");
+});
