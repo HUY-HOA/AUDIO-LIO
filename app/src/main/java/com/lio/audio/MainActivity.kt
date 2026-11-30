@@ -32,6 +32,8 @@ class MainActivity : Activity() {
     private lateinit var roomCodeInput: EditText
     private lateinit var createButton: Button
     private lateinit var joinButton: Button
+    private lateinit var pairingCodeInput: EditText
+    private lateinit var pairingStatusText: TextView
 
     private var pendingAction: (() -> Unit)? = null
 
@@ -61,6 +63,73 @@ class MainActivity : Activity() {
 
         root.addView(label("LIO-AUDIO", 28f, primaryText, true))
         root.addView(label("Kết nối âm thanh riêng tư qua Internet", 14f, secondaryText, false).withTop(6))
+
+        root.addView(label("GHÉP ĐÔI HAI ĐIỆN THOẠI", 12f, secondaryText, true).withTop(22))
+        pairingCodeInput = EditText(this).apply {
+            hint = "Mã ghép đôi 96 ký tự"
+            textSize = 12f
+            setTextColor(primaryText)
+            setHintTextColor(secondaryText)
+            setSingleLine(true)
+            setSelectAllOnFocus(true)
+            setBackgroundColor(panelBackground)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        }
+        root.addView(pairingCodeInput.withTop(8))
+
+        val pairingButtons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        val createOrCopyPairingButton = Button(this).apply {
+            text = "Tạo / sao chép mã"
+            setOnClickListener {
+                val code = DevicePairingClient.currentPairingCode(this@MainActivity)
+                    ?: runCatching { DevicePairingClient.createPairingCode(this@MainActivity) }.getOrNull()
+                if (code == null) {
+                    pairingStatusText.text = "Không tạo được mã bảo mật trên thiết bị này."
+                } else {
+                    pairingCodeInput.setText(code)
+                    val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("LIO-AUDIO pairing code", code))
+                    pairingStatusText.text = "Đã sao chép mã. Nhập mã này trên điện thoại thứ hai."
+                    registerCurrentDevice()
+                }
+            }
+        }
+        pairingButtons.addView(
+            createOrCopyPairingButton,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        val savePairingButton = Button(this).apply {
+            text = "Lưu mã"
+            setOnClickListener {
+                val imported = DevicePairingClient.importPairingCode(
+                    this@MainActivity,
+                    pairingCodeInput.text.toString(),
+                )
+                if (!imported) {
+                    pairingStatusText.text = "Mã ghép đôi không hợp lệ. Hãy dán đầy đủ mã từ điện thoại thứ nhất."
+                } else {
+                    pairingStatusText.text = "Đã lưu mã an toàn. Đang đăng ký điện thoại này…"
+                    registerCurrentDevice()
+                }
+            }
+        }
+        pairingButtons.addView(
+            savePairingButton,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        root.addView(pairingButtons.withTop(4))
+
+        pairingStatusText = label(
+            "Tạo mã trên điện thoại thứ nhất, sau đó nhập mã đó trên điện thoại thứ hai. Mỗi mã chỉ ghép tối đa 2 thiết bị.",
+            12f,
+            secondaryText,
+            false,
+        ).withTop(4)
+        root.addView(pairingStatusText)
 
         val statusPanel = panel().apply {
             addView(label("TRẠNG THÁI", 11f, secondaryText, true))
@@ -181,14 +250,24 @@ class MainActivity : Activity() {
     }
 
     private fun captureFcmToken() {
-        // Keep the current token locally. Cloudflare registration is enabled
-        // after the server-side FCM endpoint and service-account secret are configured.
+        registerCurrentDevice()
+    }
+
+    private fun registerCurrentDevice() {
         FirebaseMessaging.getInstance().token
             .addOnSuccessListener { token ->
                 getSharedPreferences("lio_audio_state", MODE_PRIVATE)
                     .edit()
                     .putString("fcm_token", token)
                     .apply()
+                DevicePairingClient.registerDevice(this, token) { message ->
+                    runOnUiThread {
+                        if (::pairingStatusText.isInitialized) pairingStatusText.text = message
+                    }
+                }
+            }
+            .addOnFailureListener {
+                pairingStatusText.text = "Chưa lấy được token thông báo. Hãy kiểm tra kết nối Firebase."
             }
     }
 
