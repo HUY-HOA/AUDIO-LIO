@@ -37,6 +37,10 @@ internal sealed class AudioRelaySession : IAsyncDisposable
     private MMDevice? _systemAudioDevice;
     private WasapiRecorder? _loopbackRecorder;
     private AudioFormat? _selectedFormat;
+    private List<RTCIceServer> _iceServers = new()
+    {
+        new RTCIceServer { urls = "stun:stun.cloudflare.com:3478" }
+    };
     private CancellationTokenSource? _sessionCts;
     private Task? _receiveTask;
     private Task? _audioSendTask;
@@ -226,6 +230,9 @@ internal sealed class AudioRelaySession : IAsyncDisposable
             case "ready":
                 _isOfferer = root.TryGetProperty("role", out var roleElement) &&
                     roleElement.GetString() == "offerer";
+                _iceServers = root.TryGetProperty("iceServers", out var iceElement)
+                    ? ParseIceServers(iceElement)
+                    : DefaultIceServers();
                 await InitializePeerConnectionAsync(cancellationToken).ConfigureAwait(false);
                 _status(_isOfferer
                     ? "Windows đã tạo phòng. Đang chờ thiết bị Android tham gia…"
@@ -274,16 +281,49 @@ internal sealed class AudioRelaySession : IAsyncDisposable
         }
     }
 
+    private static List<RTCIceServer> DefaultIceServers() => new()
+    {
+        new RTCIceServer { urls = "stun:stun.cloudflare.com:3478" }
+    };
+
+    private static List<RTCIceServer> ParseIceServers(JsonElement items)
+    {
+        var result = new List<RTCIceServer>();
+        if (items.ValueKind != JsonValueKind.Array) return DefaultIceServers();
+        foreach (var item in items.EnumerateArray())
+        {
+            var username = item.TryGetProperty("username", out var usernameElement) ? usernameElement.GetString() ?? "" : "";
+            var credential = item.TryGetProperty("credential", out var credentialElement) ? credentialElement.GetString() ?? "" : "";
+            var urls = new List<string>();
+            if (item.TryGetProperty("urls", out var urlElement) && urlElement.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var url in urlElement.EnumerateArray())
+                {
+                    if (url.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(url.GetString())) urls.Add(url.GetString()!);
+                }
+            }
+            else if (item.TryGetProperty("urls", out urlElement) && urlElement.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(urlElement.GetString()))
+            {
+                urls.Add(urlElement.GetString()!);
+            }
+
+            foreach (var url in urls)
+            {
+                if (!(url.StartsWith("stun:", StringComparison.OrdinalIgnoreCase) ||
+                      url.StartsWith("turn:", StringComparison.OrdinalIgnoreCase) ||
+                      url.StartsWith("turns:", StringComparison.OrdinalIgnoreCase))) continue;
+                result.Add(new RTCIceServer { urls = url, username = username, credential = credential });
+            }
+        }
+        return result.Count > 0 ? result : DefaultIceServers();
+    }
     private Task InitializePeerConnectionAsync(CancellationToken cancellationToken)
     {
         if (_peer is not null) return Task.CompletedTask;
 
         var configuration = new RTCConfiguration
         {
-            iceServers = new List<RTCIceServer>
-            {
-                new() { urls = "stun:stun.cloudflare.com:3478" }
-            }
+            iceServers = _iceServers
         };
         _peer = new RTCPeerConnection(configuration);
         _encoder = new AudioEncoder(includeOpus: true);
