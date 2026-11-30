@@ -27,6 +27,7 @@ Windows:
 Backend:
 - Cloudflare Worker và Durable Objects chỉ chuyển tín hiệu WebRTC (offer/answer/ICE), không chuyển tiếp luồng âm thanh.
 - FCM HTTP v1 sender dùng Worker Secret \`FIREBASE_SERVICE_ACCOUNT_JSON\`; bí mật này không được đưa vào APK hoặc GitHub.
+- Tài liệu kiến trúc VPN WireGuard tùy chọn: `docs/WIREGUARD-OVERLAY.md` (mới ở mức thiết kế, chưa tích hợp).
 - Mỗi mã ghép đôi giới hạn tối đa hai thiết bị Android.
 - Project Firebase ID: \`audio-lio\`.
 
@@ -42,6 +43,7 @@ Backend:
 
 GitHub Actions kiểm tra:
 - JavaScript syntax của Cloudflare Worker.
+- Kiểm thử hành vi Worker cho ghép đôi, thu hồi thiết bị/mã, giới hạn tạo phòng, lỗi FCM và peer disconnect.
 - Biên dịch Kotlin Android bằng \`compileDebugKotlin\` (không tạo APK).
 - Build dự án Windows trên runner Windows.
 
