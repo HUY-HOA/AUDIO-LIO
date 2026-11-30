@@ -383,16 +383,6 @@ export class Room extends DurableObject {
     const authHash = typeof body.authHash === "string" ? body.authHash : "";
     if (!/^[a-f0-9]{64}$/.test(authHash)) return json({ error: "unauthorized" }, 401);
 
-    const storedHash = await this.ctx.storage.get("pairSecretHash");
-    if (!storedHash) {
-      if (url.pathname !== "/pair/register") return json({ error: "pairing_not_initialized" }, 404);
-      await this.ctx.storage.put("pairSecretHash", authHash);
-    } else if (!constantTimeEqual(storedHash, authHash)) {
-      return json({ error: "unauthorized" }, 401);
-    }
-
-    const devices = (await this.ctx.storage.get("pairedDevices")) || {};
-
     if (url.pathname === "/pair/register") {
       const deviceId = typeof body.deviceId === "string" ? body.deviceId : "";
       const token = typeof body.fcmToken === "string" ? body.fcmToken : "";
@@ -406,15 +396,40 @@ export class Room extends DurableObject {
         return json({ error: "invalid_device_registration" }, 400);
       }
 
-      const deviceIds = Object.keys(devices);
-      if (!devices[deviceId] && deviceIds.length >= MAX_PAIRED_DEVICES) {
+      let registrationError = null;
+      let deviceCount = 0;
+      await this.ctx.blockConcurrencyWhile(async () => {
+        const storedHash = await this.ctx.storage.get("pairSecretHash");
+        if (!storedHash) {
+          await this.ctx.storage.put("pairSecretHash", authHash);
+        } else if (!constantTimeEqual(storedHash, authHash)) {
+          registrationError = "unauthorized";
+          return;
+        }
+
+        const devices = (await this.ctx.storage.get("pairedDevices")) || {};
+        if (!devices[deviceId] && Object.keys(devices).length >= MAX_PAIRED_DEVICES) {
+          registrationError = "device_limit_reached";
+          return;
+        }
+
+        devices[deviceId] = { deviceId, token, label, updatedAt: Date.now() };
+        await this.ctx.storage.put("pairedDevices", devices);
+        deviceCount = Object.keys(devices).length;
+      });
+
+      if (registrationError === "unauthorized") return json({ error: "unauthorized" }, 401);
+      if (registrationError === "device_limit_reached") {
         return json({ error: "device_limit_reached", maxDevices: MAX_PAIRED_DEVICES }, 409);
       }
-
-      devices[deviceId] = { deviceId, token, label, updatedAt: Date.now() };
-      await this.ctx.storage.put("pairedDevices", devices);
-      return json({ registered: true, deviceCount: Object.keys(devices).length });
+      return json({ registered: true, deviceCount });
     }
+
+    const storedHash = await this.ctx.storage.get("pairSecretHash");
+    if (!storedHash || !constantTimeEqual(storedHash, authHash)) {
+      return json({ error: "unauthorized" }, 401);
+    }
+    const devices = (await this.ctx.storage.get("pairedDevices")) || {};
 
     if (url.pathname === "/pair/list") {
       const safeDevices = Object.values(devices).map((device) => ({
