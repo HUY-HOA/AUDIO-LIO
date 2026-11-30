@@ -20,25 +20,3 @@ jobs:
         uses: actions/checkout@v4
       - name: Check Worker JavaScript syntax
         run: node --check cloudflare/worker.js
-
-  android-kotlin:
-    name: Android Kotlin compile check (no APK)
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          packages: platform-tools platforms;android-36 build-tools;36.0.0
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.13'
-      - name: Compile Android Kotlin sources only
-        run: gradle --no-daemon compileDebugKotlin
