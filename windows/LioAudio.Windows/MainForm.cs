@@ -273,6 +273,7 @@ internal sealed class MainForm : Form
                 try { await activeSession.HangUpAsync(notifyPeer: false); }
                 catch (Exception ex) { SetStatus("Lỗi dọn phiên từ xa: " + ex.Message); }
                 await DisposeSessionAsync();
+                SetStatus("Thiết bị Android đã ngắt cuộc gọi.");
             }));
         };
         SetControlsEnabled(false);
@@ -283,8 +284,9 @@ internal sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            SetStatus("Không khởi tạo được cuộc gọi: " + ex.Message);
+            var failureMessage = "Không khởi tạo được cuộc gọi: " + ex.Message;
             await DisposeSessionAsync();
+            SetStatus(failureMessage);
         }
     }
 

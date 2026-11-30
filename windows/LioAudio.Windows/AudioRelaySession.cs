@@ -26,6 +26,7 @@ internal sealed class AudioRelaySession : IAsyncDisposable
 
     private readonly Action<string> _status;
     private readonly SemaphoreSlim _sendLock = new(1, 1);
+    private readonly SemaphoreSlim _shutdownLock = new(1, 1);
     private readonly ConcurrentQueue<short[]> _audioFrames = new();
     private readonly List<short> _partialSamples = new();
     private readonly List<RTCIceCandidateInit> _pendingRemoteCandidates = new();
@@ -48,6 +49,7 @@ internal sealed class AudioRelaySession : IAsyncDisposable
     private bool _isOfferer;
     private bool _remoteDescriptionReady;
     private bool _iceRestartAttempted;
+    private bool _shutdownCompleted;
     private bool _muted;
     private bool _loopbackStarted;
     private bool _disposed;
@@ -103,6 +105,9 @@ internal sealed class AudioRelaySession : IAsyncDisposable
 
         _roomCode = roomCode.ToLowerInvariant();
         _systemAudioDevice = systemAudioDevice;
+        _shutdownCompleted = false;
+        _remoteDescriptionReady = false;
+        _pendingRemoteCandidates.Clear();
         _sessionCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         _socket = new ClientWebSocket();
         _socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
@@ -126,53 +131,74 @@ internal sealed class AudioRelaySession : IAsyncDisposable
 
     public async Task HangUpAsync(bool notifyPeer = true)
     {
-        if (notifyPeer && _socket is { State: WebSocketState.Open })
+        await _shutdownLock.WaitAsync().ConfigureAwait(false);
+        try
         {
-            try { await SendSignalAsync("hangup", new { }, CancellationToken.None).ConfigureAwait(false); }
-            catch { /* The signalling channel may already be unavailable. */ }
-        }
+            if (_shutdownCompleted) return;
+            _shutdownCompleted = true;
 
-        _sessionCts?.Cancel();
-        try { _socket?.Abort(); } catch { }
-        if (_audioSendTask is not null)
-        {
-            try { await _audioSendTask.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { }
-            _audioSendTask = null;
-        }
-        if (_receiveTask is not null)
-        {
-            try { await _receiveTask.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { }
-            _receiveTask = null;
-        }
-        try { _peer?.Close("LIO-AUDIO call ended"); } catch { }
-        _peer?.Dispose();
-        _peer = null;
-        _remoteDescriptionReady = false;
-        _pendingRemoteCandidates.Clear();
-        if (_encoder is IDisposable disposableEncoder) disposableEncoder.Dispose();
-        _encoder = null;
-        _selectedFormat = null;
+            if (notifyPeer && _socket is { State: WebSocketState.Open })
+            {
+                try { await SendSignalAsync("hangup", new { }, CancellationToken.None).ConfigureAwait(false); }
+                catch { /* The signalling channel may already be unavailable. */ }
+            }
 
-        if (_loopbackRecorder is not null)
-        {
-            try { _loopbackRecorder.StopRecording(); } catch { }
-            try { await _loopbackRecorder.DisposeAsync().ConfigureAwait(false); } catch { }
-            _loopbackRecorder = null;
-        }
+            _sessionCts?.Cancel();
+            try { _socket?.Abort(); } catch { }
+            if (_audioSendTask is not null)
+            {
+                try { await _audioSendTask.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { }
+                _audioSendTask = null;
+            }
+            if (_receiveTask is not null)
+            {
+                try { await _receiveTask.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { }
+                _receiveTask = null;
+            }
 
-        if (_playbackEndpoint is not null)
-        {
-            try { await _playbackEndpoint.CloseAudioSink().ConfigureAwait(false); } catch { }
-            try { await _playbackEndpoint.CloseAudio().ConfigureAwait(false); } catch { }
-            _playbackEndpoint = null;
-        }
+            try { _peer?.Close("LIO-AUDIO call ended"); } catch { }
+            _peer?.Dispose();
+            _peer = null;
+            _remoteDescriptionReady = false;
+            _pendingRemoteCandidates.Clear();
 
-        try { _socket?.Dispose(); } catch { }
-        _socket = null;
-        try { _systemAudioDevice?.Dispose(); } catch { }
-        _systemAudioDevice = null;
-        _status("Đã ngắt kết nối.");
-        _roomCode = null;
+            if (_encoder is IDisposable disposableEncoder) disposableEncoder.Dispose();
+            _encoder = null;
+            _selectedFormat = null;
+
+            if (_loopbackRecorder is not null)
+            {
+                try { _loopbackRecorder.StopRecording(); } catch { }
+                try { await _loopbackRecorder.DisposeAsync().ConfigureAwait(false); } catch { }
+                _loopbackRecorder = null;
+            }
+
+            if (_playbackEndpoint is not null)
+            {
+                try { await _playbackEndpoint.CloseAudioSink().ConfigureAwait(false); } catch { }
+                try { await _playbackEndpoint.CloseAudio().ConfigureAwait(false); } catch { }
+                _playbackEndpoint = null;
+            }
+
+            try { _socket?.Dispose(); } catch { }
+            _socket = null;
+            try { _systemAudioDevice?.Dispose(); } catch { }
+            _systemAudioDevice = null;
+
+            _loopbackStarted = false;
+            _iceRestartAttempted = false;
+            _muted = false;
+            lock (_sampleLock) _partialSamples.Clear();
+            while (_audioFrames.TryDequeue(out _)) { }
+            _sessionCts?.Dispose();
+            _sessionCts = null;
+            _status("Đã ngắt kết nối.");
+            _roomCode = null;
+        }
+        finally
+        {
+            _shutdownLock.Release();
+        }
     }
 
     private async Task ReceiveLoopAsync(CancellationToken cancellationToken)
