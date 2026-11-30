@@ -1,6 +1,8 @@
 import { DurableObject } from "cloudflare:workers";
 
 const ROOM_TTL_MS = 10 * 60 * 1000;
+const ROOM_CREATION_WINDOW_MS = 10 * 60 * 1000;
+const MAX_ROOM_CREATIONS_PER_CLIENT = 10;
 const MAX_SIGNAL_BYTES = 64 * 1024;
 const ALLOWED_SIGNAL_TYPES = new Set(["offer", "answer", "ice", "restart-ice", "hangup"]);
 const MAX_PAIR_BODY_BYTES = 8 * 1024;
@@ -264,6 +266,20 @@ export default {
     }
 
     if (request.method === "POST" && url.pathname === "/v1/rooms") {
+      const clientAddress = request.headers.get("CF-Connecting-IP") || "unknown-client";
+      const clientHash = await sha256Hex(clientAddress);
+      const limiter = env.ROOMS.getByName("rate-" + clientHash);
+      const limitResponse = await limiter.fetch("https://rate.internal/consume", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      });
+      if (!limitResponse.ok) {
+        const retryAfter = limitResponse.headers.get("retry-after") || "60";
+        return json({ error: "room_creation_rate_limited", retryAfterSeconds: Number(retryAfter) },
+          429, { "retry-after": retryAfter });
+      }
+
       const roomCode = createRoomCode();
       const expiresAt = Date.now() + ROOM_TTL_MS;
       const room = env.ROOMS.getByName(roomCode);
@@ -307,6 +323,9 @@ export class Room extends DurableObject {
 
   async fetch(request) {
     const url = new URL(request.url);
+    if (url.pathname === "/consume" && request.method === "POST") {
+      return this.consumeRoomCreation();
+    }
     if (url.pathname.startsWith("/pair/")) return this.handlePairingRequest(request, url);
 
     if (url.pathname === "/init" && request.method === "POST") {
@@ -371,6 +390,40 @@ export class Room extends DurableObject {
     return new Response(null, { status: 101, webSocket: client });
   }
 
+
+  async consumeRoomCreation() {
+    let limited = false;
+    let retryAfterSeconds = 0;
+
+    await this.ctx.blockConcurrencyWhile(async () => {
+      const now = Date.now();
+      const stored = (await this.ctx.storage.get("roomCreationTimestamps")) || [];
+      const recent = stored.filter((timestamp) =>
+        Number.isFinite(timestamp) && now - timestamp < ROOM_CREATION_WINDOW_MS
+      );
+
+      if (recent.length >= MAX_ROOM_CREATIONS_PER_CLIENT) {
+        limited = true;
+        retryAfterSeconds = Math.max(
+          1,
+          Math.ceil((recent[0] + ROOM_CREATION_WINDOW_MS - now) / 1000),
+        );
+      } else {
+        recent.push(now);
+        await this.ctx.storage.put("roomCreationTimestamps", recent);
+        await this.ctx.storage.setAlarm(recent[0] + ROOM_CREATION_WINDOW_MS);
+      }
+    });
+
+    if (limited) {
+      return json(
+        { error: "room_creation_rate_limited", retryAfterSeconds },
+        429,
+        { "retry-after": String(retryAfterSeconds) },
+      );
+    }
+    return json({ allowed: true });
+  }
 
   async handlePairingRequest(request, url) {
     let body;
@@ -559,6 +612,19 @@ export class Room extends DurableObject {
         // Ignore already-closed sockets.
       }
     }
+
     await this.ctx.storage.delete("expiresAt");
+
+    const now = Date.now();
+    const stored = (await this.ctx.storage.get("roomCreationTimestamps")) || [];
+    const recent = stored.filter((timestamp) =>
+      Number.isFinite(timestamp) && now - timestamp < ROOM_CREATION_WINDOW_MS
+    );
+    if (recent.length > 0) {
+      await this.ctx.storage.put("roomCreationTimestamps", recent);
+      await this.ctx.storage.setAlarm(recent[0] + ROOM_CREATION_WINDOW_MS);
+    } else {
+      await this.ctx.storage.delete("roomCreationTimestamps");
+    }
   }
 }
