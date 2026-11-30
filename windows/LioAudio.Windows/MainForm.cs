@@ -205,7 +205,15 @@ internal sealed class MainForm : Form
             using var devices = enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active);
             foreach (var device in devices)
             {
-                _loopbackDevices.Items.Add(new LoopbackDevice(device.ID, device.FriendlyName));
+                try
+                {
+                    _loopbackDevices.Items.Add(new LoopbackDevice(device.ID, device.FriendlyName));
+                }
+                finally
+                {
+                    // MMDeviceCollection materializes an independent COM wrapper for each item.
+                    device.Dispose();
+                }
             }
         }
         catch (Exception ex)
