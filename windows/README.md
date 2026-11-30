@@ -7,7 +7,7 @@ The Windows companion is a native WinForms application targeting Windows 10 1809
 - Connects to the same Cloudflare WebSocket signalling rooms used by the Android client.
 - Creates a room on the Windows side or joins a 64-character room code created on Android.
 - Uses SIPSorcery WebRTC and STUN for peer connectivity.
-- Captures the Windows output mix using NAudio 3 WASAPI loopback.
+- Captures the selected Windows output mix using NAudio 3 WASAPI loopback (with a separate selector for the Android return-audio output device).
 - Sends audio to Android using PCMU/PCMA at 8 kHz mono.
 - Receives Android microphone audio and plays it through a selectable Windows output device.
 - Provides mute, create/join and hang-up controls.
@@ -15,7 +15,7 @@ The Windows companion is a native WinForms application targeting Windows 10 1809
 ## First use
 
 1. Install and run the Windows desktop application.
-2. Choose the Windows playback output device.
+2. Choose the Windows playback device that should receive Android audio. Choose the separate Windows source device whose system audio should be sent to Android.
 3. To connect to a room created by Android, paste the room code from the Android app and choose **Tham gia mã phòng**.
 4. To create a room from Windows, choose **Tạo phòng trên PC**, then copy the generated room code into the Android app.
 5. Accept the microphone permission on Android and join the room.
