@@ -258,7 +258,16 @@ internal sealed class AudioRelaySession : IAsyncDisposable
     {
         using var packet = JsonDocument.Parse(text);
         var root = packet.RootElement;
-        var type = root.TryGetProperty("type", out var typeElement) ? typeElement.GetString() : null;
+        if (root.ValueKind != JsonValueKind.Object)
+        {
+            _status("Đã bỏ qua gói signaling không phải JSON object.");
+            return;
+        }
+
+        var type = root.TryGetProperty("type", out var typeElement) &&
+            typeElement.ValueKind == JsonValueKind.String
+                ? typeElement.GetString()
+                : null;
         var data = root.TryGetProperty("data", out var dataElement) ? dataElement : default;
 
         switch (type)
@@ -282,6 +291,7 @@ internal sealed class AudioRelaySession : IAsyncDisposable
             case "offer":
                 if (data.ValueKind != JsonValueKind.Object ||
                     !data.TryGetProperty("sdp", out var offerSdp) ||
+                    offerSdp.ValueKind != JsonValueKind.String ||
                     string.IsNullOrWhiteSpace(offerSdp.GetString()))
                 {
                     _status("Đã bỏ qua offer không hợp lệ.");
@@ -294,6 +304,7 @@ internal sealed class AudioRelaySession : IAsyncDisposable
             case "answer":
                 if (data.ValueKind == JsonValueKind.Object &&
                     data.TryGetProperty("sdp", out var answerSdp) &&
+                    answerSdp.ValueKind == JsonValueKind.String &&
                     !string.IsNullOrWhiteSpace(answerSdp.GetString()))
                 {
                     _remoteDescriptionReady = false;
@@ -337,8 +348,14 @@ internal sealed class AudioRelaySession : IAsyncDisposable
         if (items.ValueKind != JsonValueKind.Array) return DefaultIceServers();
         foreach (var item in items.EnumerateArray())
         {
-            var username = item.TryGetProperty("username", out var usernameElement) ? usernameElement.GetString() ?? "" : "";
-            var credential = item.TryGetProperty("credential", out var credentialElement) ? credentialElement.GetString() ?? "" : "";
+            var username = item.TryGetProperty("username", out var usernameElement) &&
+                usernameElement.ValueKind == JsonValueKind.String
+                    ? usernameElement.GetString() ?? ""
+                    : "";
+            var credential = item.TryGetProperty("credential", out var credentialElement) &&
+                credentialElement.ValueKind == JsonValueKind.String
+                    ? credentialElement.GetString() ?? ""
+                    : "";
             var urls = new List<string>();
             if (item.TryGetProperty("urls", out var urlElement) && urlElement.ValueKind == JsonValueKind.Array)
             {
@@ -506,7 +523,8 @@ internal sealed class AudioRelaySession : IAsyncDisposable
     private Task AddRemoteIceCandidateAsync(JsonElement data)
     {
         if (_peer is null || data.ValueKind != JsonValueKind.Object ||
-            !data.TryGetProperty("candidate", out var candidateElement))
+            !data.TryGetProperty("candidate", out var candidateElement) ||
+            candidateElement.ValueKind != JsonValueKind.String)
         {
             return Task.CompletedTask;
         }
@@ -514,7 +532,10 @@ internal sealed class AudioRelaySession : IAsyncDisposable
         var candidate = candidateElement.GetString();
         if (string.IsNullOrWhiteSpace(candidate)) return Task.CompletedTask;
 
-        var mid = data.TryGetProperty("sdpMid", out var midElement) ? midElement.GetString() : null;
+        var mid = data.TryGetProperty("sdpMid", out var midElement) &&
+            midElement.ValueKind == JsonValueKind.String
+                ? midElement.GetString()
+                : null;
         var line = data.TryGetProperty("sdpMLineIndex", out var lineElement) && lineElement.TryGetUInt16(out var parsedLine)
             ? parsedLine
             : (ushort)0;
