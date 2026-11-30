@@ -2,6 +2,7 @@ package com.audio.lio
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.BroadcastReceiver
 import android.content.ClipboardManager
 import android.content.ClipData
@@ -122,6 +123,27 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
         root.addView(pairingButtons.withTop(4))
+
+        val pairingManagementButtons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        val managePairingButton = Button(this).apply {
+            text = "Thiết bị đã ghép"
+            setOnClickListener { showPairedDevices() }
+        }
+        pairingManagementButtons.addView(
+            managePairingButton,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        val rotatePairingButton = Button(this).apply {
+            text = "Đổi mã ghép đôi"
+            setOnClickListener { confirmPairingCodeRotation() }
+        }
+        pairingManagementButtons.addView(
+            rotatePairingButton,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        root.addView(pairingManagementButtons.withTop(4))
 
         pairingStatusText = label(
             "Tạo mã trên điện thoại thứ nhất, sau đó nhập mã đó trên điện thoại thứ hai. Mỗi mã chỉ ghép tối đa 2 thiết bị.",
@@ -311,6 +333,98 @@ class MainActivity : Activity() {
             .addOnFailureListener {
                 pairingStatusText.text = "Chưa lấy được token thông báo. Hãy kiểm tra kết nối Firebase."
             }
+    }
+
+    private fun showPairedDevices() {
+        pairingStatusText.text = "Đang tải danh sách thiết bị đã ghép đôi…"
+        DevicePairingClient.listDevices(this) { devices, error ->
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (devices == null) {
+                    pairingStatusText.text = error ?: "Không tải được danh sách thiết bị."
+                    return@runOnUiThread
+                }
+                if (devices.isEmpty()) {
+                    pairingStatusText.text = "Chưa có thiết bị nào được đăng ký."
+                    AlertDialog.Builder(this)
+                        .setTitle("Thiết bị đã ghép")
+                        .setMessage("Chưa có điện thoại nào được đăng ký với mã ghép đôi hiện tại.")
+                        .setPositiveButton("Đóng", null)
+                        .show()
+                    return@runOnUiThread
+                }
+
+                val currentDeviceId = DevicePairingClient.currentDeviceId(this)
+                val labels = devices.map { device ->
+                    device.label + if (device.deviceId == currentDeviceId) " (điện thoại này)" else ""
+                }.toTypedArray()
+                AlertDialog.Builder(this)
+                    .setTitle("Thiết bị đã ghép (${devices.size}/2)")
+                    .setItems(labels) { _, index ->
+                        val selected = devices[index]
+                        val isCurrentDevice = selected.deviceId == currentDeviceId
+                        AlertDialog.Builder(this)
+                            .setTitle("Thu hồi thiết bị?")
+                            .setMessage(
+                                if (isCurrentDevice)
+                                    "Điện thoại này sẽ bị xóa khỏi nhóm ghép đôi và mã lưu trên máy sẽ bị xóa."
+                                else
+                                    "Điện thoại ${selected.label} sẽ không thể tiếp tục nhận lời mời từ nhóm này."
+                            )
+                            .setNegativeButton("Hủy", null)
+                            .setPositiveButton("Thu hồi") { _, _ ->
+                                pairingStatusText.text = "Đang thu hồi thiết bị…"
+                                DevicePairingClient.removeDevice(this, selected.deviceId) { success, message ->
+                                    runOnUiThread {
+                                        if (success && isCurrentDevice) {
+                                            DevicePairingClient.clearLocalPairing(this)
+                                            pairingCodeInput.setText("")
+                                            pairingStatusText.text = "Đã rời nhóm ghép đôi trên điện thoại này."
+                                        } else {
+                                            pairingStatusText.text = message
+                                        }
+                                    }
+                                }
+                            }
+                            .show()
+                    }
+                    .setPositiveButton("Đóng", null)
+                    .show()
+            }
+        }
+    }
+
+    private fun confirmPairingCodeRotation() {
+        AlertDialog.Builder(this)
+            .setTitle("Đổi mã ghép đôi?")
+            .setMessage(
+                "Mã hiện tại sẽ bị thu hồi trên máy chủ. Điện thoại còn lại phải nhập mã mới để tiếp tục nhận lời mời."
+            )
+            .setNegativeButton("Hủy", null)
+            .setPositiveButton("Đổi mã") { _, _ ->
+                pairingStatusText.text = "Đang thu hồi mã cũ…"
+                FirebaseMessaging.getInstance().token
+                    .addOnSuccessListener { token ->
+                        DevicePairingClient.rotatePairingCode(this, token) { newCode, message ->
+                            runOnUiThread {
+                                if (newCode != null) {
+                                    pairingCodeInput.setText(newCode)
+                                    val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                                    clipboard.setPrimaryClip(
+                                        ClipData.newPlainText("LIO-AUDIO pairing code", newCode)
+                                    )
+                                    pairingStatusText.text = message + " Mã mới đã được sao chép."
+                                } else {
+                                    pairingStatusText.text = message
+                                }
+                            }
+                        }
+                    }
+                    .addOnFailureListener {
+                        pairingStatusText.text = "Không lấy được token FCM; mã cũ vẫn được giữ."
+                    }
+            }
+            .show()
     }
 
     private fun requestNotificationPermission() {
