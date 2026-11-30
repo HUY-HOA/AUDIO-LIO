@@ -384,7 +384,7 @@ internal sealed class AudioRelaySession : IAsyncDisposable
         var audioFormats = _playbackEndpoint.GetAudioSinkFormats();
         if (audioFormats.Count == 0)
         {
-            throw new InvalidOperationException("Không tìm được codec âm thanh PCMU/PCMA tương thích.");
+            throw new InvalidOperationException("Không tìm được định dạng phát Opus tương thích cho âm thanh Android.");
         }
 
         var audioTrack = new MediaStreamTrack(audioFormats, MediaStreamStatusEnum.SendRecv);
