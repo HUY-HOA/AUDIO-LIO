@@ -266,6 +266,15 @@ export default {
     }
 
     if (request.method === "POST" && url.pathname === "/v1/rooms") {
+      try {
+        await readJsonLimited(request, 1024);
+      } catch (error) {
+        return json(
+          { error: error.message === "body_too_large" ? "body_too_large" : "invalid_json" },
+          error.message === "body_too_large" ? 413 : 400,
+        );
+      }
+
       const clientAddress = request.headers.get("CF-Connecting-IP") || "unknown-client";
       const clientHash = await sha256Hex(clientAddress);
       const limiter = env.ROOMS.getByName("rate-" + clientHash);
