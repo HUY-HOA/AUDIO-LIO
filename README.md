@@ -8,6 +8,8 @@ Android:
 - Ứng dụng Android dùng package name cố định \`com.audio.lio\`.
 - Ghép đôi riêng tối đa hai điện thoại bằng mã bảo mật ngẫu nhiên 256-bit.
 - Mã ghép đôi được lưu mã hóa bằng Android Keystore AES-GCM.
+- Xem danh sách tối đa hai điện thoại đã ghép, thu hồi một cài đặt hoặc thu hồi toàn bộ mã và tạo mã mới.
+- Cài đặt đã bị thu hồi không thể tự đăng ký lại bằng cùng mã cũ.
 - WebRTC truyền âm thanh micro hai chiều khi P2P thành công.
 - Có dịch vụ foreground trong cuộc gọi, thông báo trạng thái, điều khiển micro/loa và thử khôi phục ICE.
 - FCM dùng để gửi lời mời cuộc gọi; điện thoại nhận phải chạm vào thông báo rồi tự nhấn tham gia.
