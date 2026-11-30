@@ -42,6 +42,9 @@ class AudioCallService : Service() {
         const val ACTION_CREATE = "com.audio.lio.CREATE_ROOM"
         const val ACTION_JOIN = "com.audio.lio.JOIN_ROOM"
         const val ACTION_STOP = "com.audio.lio.STOP_CALL"
+        const val ACTION_TOGGLE_MIC = "com.audio.lio.TOGGLE_MIC"
+        const val ACTION_TOGGLE_SPEAKER = "com.audio.lio.TOGGLE_SPEAKER"
+        const val ACTION_RESTART_ICE = "com.audio.lio.RESTART_ICE"
         const val EXTRA_ROOM_CODE = "room_code"
         const val BROADCAST_EVENT = "com.audio.lio.CALL_EVENT"
         const val EXTRA_STATUS = "status"
@@ -74,6 +77,9 @@ class AudioCallService : Service() {
     private val pendingRemoteCandidates = mutableListOf<IceCandidate>()
     private var remoteDescriptionReady = false
     private var stopped = false
+    private var microphoneMuted = false
+    private var speakerphoneEnabled = true
+    private var iceRestartAttempted = false
     private var audioManager: AudioManager? = null
     private var currentRoomCode: String? = null
     private var roomRole: String? = null
@@ -91,6 +97,18 @@ class AudioCallService : Service() {
         when (action) {
             ACTION_STOP -> {
                 executor.execute { finishCall("Đã ngắt kết nối", true) }
+                return START_NOT_STICKY
+            }
+            ACTION_TOGGLE_MIC -> {
+                executor.execute { toggleMicrophone() }
+                return START_NOT_STICKY
+            }
+            ACTION_TOGGLE_SPEAKER -> {
+                executor.execute { toggleSpeakerphone() }
+                return START_NOT_STICKY
+            }
+            ACTION_RESTART_ICE -> {
+                executor.execute { restartIceNegotiation() }
                 return START_NOT_STICKY
             }
             ACTION_CREATE, ACTION_JOIN -> {
@@ -287,14 +305,22 @@ class AudioCallService : Service() {
                         when (state) {
                             PeerConnection.IceConnectionState.CONNECTED,
                             PeerConnection.IceConnectionState.COMPLETED -> {
+                                iceRestartAttempted = false
                                 configureAudioRoute()
                                 emitStatus("Đã kết nối âm thanh trực tiếp P2P", currentRoomCode)
                                 updateNotification("Đang truyền âm thanh trực tiếp")
                             }
                             PeerConnection.IceConnectionState.DISCONNECTED ->
                                 emitStatus("Kết nối mạng bị gián đoạn. Đang chờ khôi phục…", currentRoomCode)
-                            PeerConnection.IceConnectionState.FAILED ->
-                                emitStatus("Không tìm được đường truyền P2P. Mạng này có thể cần TURN.", currentRoomCode)
+                            PeerConnection.IceConnectionState.FAILED -> {
+                                if (roomRole == "offerer" && !iceRestartAttempted) {
+                                    iceRestartAttempted = true
+                                    emitStatus("Đường truyền bị lỗi. Đang thử khởi tạo lại ICE…", currentRoomCode)
+                                    createOffer(iceRestart = true)
+                                } else {
+                                    emitStatus("Không tìm được đường truyền P2P. Mạng này có thể cần TURN hoặc đổi mạng.", currentRoomCode)
+                                }
+                            }
                             PeerConnection.IceConnectionState.CLOSED ->
                                 emitStatus("Kết nối âm thanh đã đóng")
                             else -> Unit
@@ -338,8 +364,10 @@ class AudioCallService : Service() {
         }
     }
 
-    private fun createOffer() {
+    private fun createOffer(iceRestart: Boolean = false) {
         val peer = peerConnection ?: return
+        val constraints = MediaConstraints()
+        if (iceRestart) constraints.mandatory.add(MediaConstraints.KeyValuePair("IceRestart", "true"))
         peer.createOffer(object : SdpObserver {
             override fun onCreateSuccess(description: SessionDescription) {
                 peer.setLocalDescription(object : SdpObserver {
@@ -359,7 +387,7 @@ class AudioCallService : Service() {
                 emitStatus("Không tạo được offer WebRTC: $error")
             }
             override fun onSetFailure(error: String) = Unit
-        }, MediaConstraints())
+        }, constraints)
     }
 
     private fun createAnswer() {
@@ -425,11 +453,48 @@ class AudioCallService : Service() {
         return socket.send(JSONObject().put("type", type).put("data", data).toString())
     }
 
+    private fun toggleMicrophone() {
+        val track = localAudioTrack
+        if (track == null) {
+            emitStatus("Chưa có cuộc gọi để điều khiển micro.")
+            return
+        }
+        microphoneMuted = !microphoneMuted
+        track.setEnabled(!microphoneMuted)
+        emitStatus(if (microphoneMuted) "Đã tắt micro. Âm thanh bên kia vẫn được phát." else "Đã bật micro.", currentRoomCode)
+        updateNotification(if (microphoneMuted) "Micro đang tắt" else "Micro đang bật")
+    }
+
+    private fun toggleSpeakerphone() {
+        if (peerConnection == null) {
+            emitStatus("Chưa có cuộc gọi để đổi đầu ra âm thanh.")
+            return
+        }
+        speakerphoneEnabled = !speakerphoneEnabled
+        configureAudioRoute()
+        emitStatus(if (speakerphoneEnabled) "Đang phát âm thanh qua loa ngoài." else "Đang phát âm thanh qua tai nghe.", currentRoomCode)
+    }
+
+    private fun restartIceNegotiation() {
+        if (peerConnection == null || signalingSocket == null) {
+            emitStatus("Chưa có kết nối WebRTC để khôi phục.")
+            return
+        }
+        if (roomRole != "offerer") {
+            emitStatus("Điện thoại còn lại đang giữ vai trò khởi tạo; hãy yêu cầu thiết bị đó thử lại.")
+            return
+        }
+        iceRestartAttempted = true
+        peerConnection?.restartIce()
+        createOffer(iceRestart = true)
+        emitStatus("Đang gửi yêu cầu khôi phục ICE…", currentRoomCode)
+    }
+
     private fun configureAudioRoute() {
         runCatching {
             audioManager?.mode = AudioManager.MODE_IN_COMMUNICATION
             @Suppress("DEPRECATION")
-            audioManager?.isSpeakerphoneOn = true
+            audioManager?.isSpeakerphoneOn = speakerphoneEnabled
         }.onFailure { Log.w(TAG, "Could not configure audio route", it) }
     }
 
@@ -457,6 +522,9 @@ class AudioCallService : Service() {
 
         remoteDescriptionReady = false
         pendingRemoteCandidates.clear()
+        microphoneMuted = false
+        speakerphoneEnabled = true
+        iceRestartAttempted = false
         currentRoomCode = null
         roomRole = null
         runCatching {
@@ -529,6 +597,12 @@ class AudioCallService : Service() {
             Intent(this, AudioCallService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val micIntent = PendingIntent.getService(
+            this,
+            3,
+            Intent(this, AudioCallService::class.java).setAction(ACTION_TOGGLE_MIC),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val builder: Notification.Builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CHANNEL_ID)
         } else {
@@ -542,6 +616,7 @@ class AudioCallService : Service() {
             .setContentIntent(openIntent)
             .setOngoing(true)
             .setCategory(Notification.CATEGORY_CALL)
+            .addAction(Notification.Action.Builder(null, if (microphoneMuted) "Bật micro" else "Tắt micro", micIntent).build())
             .addAction(Notification.Action.Builder(null, "Ngắt kết nối", stopIntent).build())
             .build()
     }
