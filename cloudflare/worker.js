@@ -264,7 +264,7 @@ export default {
     }
 
 
-    const pairMatch = url.pathname.match(/^\\/v1\\/pairings\\/([a-f0-9]{32})(?:\\/(devices|invite))?$/);
+    const pairMatch = url.pathname.match(/^\/v1\/pairings\/([a-f0-9]{32})(?:\/(devices|invite))?$/);
     if (pairMatch) {
       const pairId = pairMatch[1];
       const endpoint = pairMatch[2] || "pairing";
@@ -524,31 +524,22 @@ export class Room extends DurableObject {
           registrationError = "pairing_revoked";
           return;
         }
-        const storedHash = await this.ctx.storage.get("pairSecretHash");
-        if (!storedHash) {
-          await this.ctx.storage.put("pairSecretHash", authHash);
-        } else if (!constantTimeEqual(storedHash, authHash)) {
-          registrationError = "unauthorized";
+        if (url.pathname === "/pair/revoke") {
+      let revokeError = null;
+      await this.ctx.blockConcurrencyWhile(async () => {
+        const currentHash = await this.ctx.storage.get("pairSecretHash");
+        if (currentHash && !constantTimeEqual(currentHash, authHash)) {
+          revokeError = "unauthorized";
           return;
         }
-
-        const devices = (await this.ctx.storage.get("pairedDevices")) || {};
-        if (!devices[deviceId] && Object.keys(devices).length >= MAX_PAIRED_DEVICES) {
-          registrationError = "device_limit_reached";
-          return;
-        }
-
-        devices[deviceId] = { deviceId, token, label, updatedAt: Date.now() };
-        await this.ctx.storage.put("pairedDevices", devices);
-        deviceCount = Object.keys(devices).length;
+        if (await this.ctx.storage.get("pairingRevokedAt")) return;
+        if (!currentHash) await this.ctx.storage.put("pairSecretHash", authHash);
+        await this.ctx.storage.put("pairingRevokedAt", Date.now());
+        await this.ctx.storage.delete("pairedDevices");
+        await this.ctx.storage.deleteAll({ prefix: "lastInviteAt:" });
       });
-
-      if (registrationError === "unauthorized") return json({ error: "unauthorized" }, 401);
-      if (registrationError === "pairing_revoked") return json({ error: "pairing_revoked" }, 410);
-      if (registrationError === "device_limit_reached") {
-        return json({ error: "device_limit_reached", maxDevices: MAX_PAIRED_DEVICES }, 409);
-      }
-      return json({ registered: true, deviceCount });
+      if (revokeError) return json({ error: revokeError }, 401);
+      return json({ revoked: true });
     }
 
     const storedHash = await this.ctx.storage.get("pairSecretHash");
@@ -559,22 +550,7 @@ export class Room extends DurableObject {
       return json({ error: "pairing_revoked" }, 410);
     }
 
-    if (url.pathname === "/pair/revoke") {
-      let revokeError = null;
-      await this.ctx.blockConcurrencyWhile(async () => {
-        const currentHash = await this.ctx.storage.get("pairSecretHash");
-        if (!currentHash || !constantTimeEqual(currentHash, authHash)) {
-          revokeError = "unauthorized";
-          return;
-        }
-        if (await this.ctx.storage.get("pairingRevokedAt")) return;
-        await this.ctx.storage.put("pairingRevokedAt", Date.now());
-        await this.ctx.storage.delete("pairedDevices");
-        await this.ctx.storage.deleteAll({ prefix: "lastInviteAt:" });
-      });
-      if (revokeError) return json({ error: revokeError }, 401);
-      return json({ revoked: true });
-    }
+    const devices = (await this.ctx.storage.get("pairedDevices")) || {};
 
     if (url.pathname === "/pair/remove") {
       const deviceId = typeof body.deviceId === "string" ? body.deviceId : "";
