@@ -59,6 +59,7 @@ internal sealed class AudioRelaySession : IAsyncDisposable
 
     public async Task<string> CreateRoomAndConnectAsync(MMDevice? systemAudioDevice, int playbackDeviceIndex, CancellationToken cancellationToken)
     {
+        _systemAudioDevice = systemAudioDevice;
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
         using var response = await http.PostAsync(
             RoomApiUrl,
