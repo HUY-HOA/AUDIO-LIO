@@ -27,3 +27,8 @@ If private reporting is unavailable, enable it under **Settings → Code securit
 ## Response
 
 The maintainer will assess scope and impact, restrict affected access where necessary, rotate exposed credentials, prepare a fix, and coordinate disclosure. Security controls reduce risk but cannot guarantee that the project is vulnerability-free.
+
+
+## Previous public exposure
+
+This repository has been public. Changing it to private restricts future access but cannot revoke clones already downloaded or copies made outside GitHub. Treat any credential that was ever exposed in Git history as compromised and rotate it.
