@@ -80,7 +80,7 @@ function bytesToBase64Url(bytes) {
   return btoa(binary).replaceAll("=", "").replaceAll("+", "-").replaceAll("/", "_");
 }
 
-async function buildIceServers(env) {
+async function buildIceServers(env, roomCode) {
   const iceServers = [{ urls: "stun:stun.cloudflare.com:3478" }];
   const urls = (env.TURN_SERVER_URLS || "")
     .split(",")
@@ -94,7 +94,7 @@ async function buildIceServers(env) {
   }
 
   const expiry = Math.floor(Date.now() / 1000) + 24 * 60 * 60;
-  const username = String(expiry) + ":LIO-AUDIO";
+  const username = String(expiry) + ":LIO-AUDIO-" + roomCode.slice(0, 12);
   const signingKey = await crypto.subtle.importKey(
     "raw",
     new TextEncoder().encode(sharedSecret),
@@ -324,7 +324,7 @@ export default {
 
       const roomCode = createRoomCode();
       const expiresAt = Date.now() + ROOM_TTL_MS;
-      const iceServers = await buildIceServers(env);
+      const iceServers = await buildIceServers(env, roomCode);
       const room = env.ROOMS.getByName(roomCode);
       const initialized = await room.fetch("https://room.internal/init", {
         method: "POST",
