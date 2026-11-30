@@ -30,6 +30,12 @@ import javax.crypto.spec.GCMParameterSpec
  * The 256-bit pairing secret is encrypted with an Android Keystore AES-GCM key.
  * Only its SHA-256-derived pair id is used as the public lookup identifier.
  */
+internal data class PairedDevice(
+    val deviceId: String,
+    val label: String,
+    val updatedAt: Long,
+)
+
 internal object DevicePairingClient {
     private const val PREFS = "lio_audio_pairing"
     private const val SECRET_CIPHER_TEXT = "pair_secret_ciphertext"
@@ -115,6 +121,168 @@ internal object DevicePairingClient {
                             }
                         )
                     }
+                }
+            }
+        })
+    }
+
+    fun currentDeviceId(context: Context): String = getDeviceId(context)
+
+    fun clearLocalPairing(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .remove(SECRET_CIPHER_TEXT)
+            .apply()
+    }
+
+    fun listDevices(
+        context: Context,
+        onComplete: (List<PairedDevice>?, String?) -> Unit,
+    ) {
+        val secret = loadSecret(context)
+        if (secret == null) {
+            onComplete(null, "Chưa có mã ghép đôi trên điện thoại này.")
+            return
+        }
+        val request = Request.Builder()
+            .url(SignalingConfig.BASE_URL + "/v1/pairings/" + derivePairId(secret) + "/devices")
+            .header("Authorization", "Bearer " + secret)
+            .get()
+            .build()
+        httpClient.newCall(request).enqueue(object : Callback {
+            override fun onFailure(call: Call, error: IOException) {
+                onComplete(null, "Không tải được danh sách thiết bị do lỗi mạng.")
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                response.use {
+                    val payload = it.body?.string().orEmpty()
+                    if (!it.isSuccessful) {
+                        val error = runCatching { JSONObject(payload).optString("error") }.getOrDefault("")
+                        onComplete(null, when (error) {
+                            "pairing_revoked" -> "Mã ghép đôi này đã bị thu hồi."
+                            "unauthorized" -> "Mã ghép đôi chưa được đăng ký trên máy chủ."
+                            else -> "Không tải được danh sách thiết bị (" +
+                                (if (error.isBlank()) "lỗi máy chủ" else error) + ")."
+                        })
+                        return
+                    }
+                    val devices = runCatching {
+                        val array = JSONObject(payload).optJSONArray("devices") ?: org.json.JSONArray()
+                        (0 until array.length()).mapNotNull { index ->
+                            val item = array.optJSONObject(index) ?: return@mapNotNull null
+                            val id = item.optString("deviceId")
+                            if (!id.matches(Regex("^[a-f0-9]{32}$"))) return@mapNotNull null
+                            PairedDevice(
+                                deviceId = id,
+                                label = item.optString("label", "Android"),
+                                updatedAt = item.optLong("updatedAt", 0L),
+                            )
+                        }
+                    }.getOrElse {
+                        onComplete(null, "Dữ liệu danh sách thiết bị không hợp lệ.")
+                        return
+                    }
+                    onComplete(devices, null)
+                }
+            }
+        })
+    }
+
+    fun removeDevice(
+        context: Context,
+        deviceId: String,
+        onComplete: (Boolean, String) -> Unit,
+    ) {
+        val secret = loadSecret(context)
+        if (secret == null) {
+            onComplete(false, "Chưa có mã ghép đôi trên điện thoại này.")
+            return
+        }
+        if (!deviceId.matches(Regex("^[a-f0-9]{32}$"))) {
+            onComplete(false, "Mã thiết bị không hợp lệ.")
+            return
+        }
+        val body = JSONObject().put("deviceId", deviceId)
+        val request = Request.Builder()
+            .url(SignalingConfig.BASE_URL + "/v1/pairings/" + derivePairId(secret) + "/devices")
+            .header("Authorization", "Bearer " + secret)
+            .delete(body.toString().toRequestBody(JSON_MEDIA_TYPE.toMediaType()))
+            .build()
+        httpClient.newCall(request).enqueue(object : Callback {
+            override fun onFailure(call: Call, error: IOException) {
+                onComplete(false, "Không thu hồi được thiết bị do lỗi mạng.")
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                response.use {
+                    val payload = it.body?.string().orEmpty()
+                    if (it.isSuccessful) {
+                        val count = runCatching { JSONObject(payload).optInt("deviceCount", 0) }.getOrDefault(0)
+                        onComplete(true, "Đã thu hồi thiết bị. Còn " + count + "/2 thiết bị.")
+                    } else {
+                        val error = runCatching { JSONObject(payload).optString("error") }.getOrDefault("")
+                        onComplete(false, when (error) {
+                            "device_not_found" -> "Thiết bị không còn trong danh sách."
+                            "pairing_revoked" -> "Mã ghép đôi đã bị thu hồi."
+                            else -> "Không thu hồi được thiết bị (" +
+                                (if (error.isBlank()) "lỗi máy chủ" else error) + ")."
+                        })
+                    }
+                }
+            }
+        })
+    }
+
+    fun rotatePairingCode(
+        context: Context,
+        fcmToken: String,
+        onComplete: (String?, String) -> Unit,
+    ) {
+        if (fcmToken.length !in 20..4096) {
+            onComplete(null, "Chưa lấy được token FCM hợp lệ; chưa thay đổi mã ghép đôi.")
+            return
+        }
+
+        fun createAndRegisterNewCode() {
+            val newCode = try {
+                createPairingCode(context)
+            } catch (_: Exception) {
+                onComplete(null, "Không tạo được mã ghép đôi mới trên thiết bị.")
+                return
+            }
+            registerDevice(context, fcmToken) { status ->
+                onComplete(newCode, status)
+            }
+        }
+
+        val oldSecret = loadSecret(context)
+        if (oldSecret == null) {
+            createAndRegisterNewCode()
+            return
+        }
+
+        val request = Request.Builder()
+            .url(SignalingConfig.BASE_URL + "/v1/pairings/" + derivePairId(oldSecret))
+            .header("Authorization", "Bearer " + oldSecret)
+            .delete()
+            .build()
+        httpClient.newCall(request).enqueue(object : Callback {
+            override fun onFailure(call: Call, error: IOException) {
+                onComplete(null, "Không thể thu hồi mã cũ do lỗi mạng; mã hiện tại vẫn được giữ.")
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                response.use {
+                    if (!it.isSuccessful) {
+                        val payload = it.body?.string().orEmpty()
+                        val error = runCatching { JSONObject(payload).optString("error") }.getOrDefault("")
+                        onComplete(null, "Không thể thu hồi mã cũ (" +
+                            (if (error.isBlank()) "lỗi máy chủ" else error) +
+                            "); mã hiện tại vẫn được giữ.")
+                        return
+                    }
+                    createAndRegisterNewCode()
                 }
             }
         })
