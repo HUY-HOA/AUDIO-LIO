@@ -28,6 +28,7 @@ internal sealed class AudioRelaySession : IAsyncDisposable
     private readonly SemaphoreSlim _sendLock = new(1, 1);
     private readonly ConcurrentQueue<short[]> _audioFrames = new();
     private readonly List<short> _partialSamples = new();
+    private readonly List<RTCIceCandidateInit> _pendingRemoteCandidates = new();
     private readonly object _sampleLock = new();
 
     private ClientWebSocket? _socket;
@@ -45,6 +46,7 @@ internal sealed class AudioRelaySession : IAsyncDisposable
     private Task? _receiveTask;
     private Task? _audioSendTask;
     private bool _isOfferer;
+    private bool _remoteDescriptionReady;
     private bool _muted;
     private bool _loopbackStarted;
     private bool _disposed;
@@ -56,6 +58,7 @@ internal sealed class AudioRelaySession : IAsyncDisposable
     }
 
     public string? RoomCode => _roomCode;
+    public event Action? RemoteHangupReceived;
 
     public async Task<string> CreateRoomAndConnectAsync(MMDevice? systemAudioDevice, int playbackDeviceIndex, CancellationToken cancellationToken)
     {
@@ -120,9 +123,9 @@ internal sealed class AudioRelaySession : IAsyncDisposable
         _status(muted ? "Đã tắt âm thanh hệ thống gửi sang điện thoại." : "Đã bật âm thanh hệ thống.");
     }
 
-    public async Task HangUpAsync()
+    public async Task HangUpAsync(bool notifyPeer = true)
     {
-        if (_socket is { State: WebSocketState.Open })
+        if (notifyPeer && _socket is { State: WebSocketState.Open })
         {
             try { await SendSignalAsync("hangup", new { }, CancellationToken.None).ConfigureAwait(false); }
             catch { /* The signalling channel may already be unavailable. */ }
@@ -143,6 +146,11 @@ internal sealed class AudioRelaySession : IAsyncDisposable
         try { _peer?.Close("LIO-AUDIO call ended"); } catch { }
         _peer?.Dispose();
         _peer = null;
+        _remoteDescriptionReady = false;
+        _pendingRemoteCandidates.Clear();
+        if (_encoder is IDisposable disposableEncoder) disposableEncoder.Dispose();
+        _encoder = null;
+        _selectedFormat = null;
 
         if (_loopbackRecorder is not null)
         {
@@ -261,14 +269,22 @@ internal sealed class AudioRelaySession : IAsyncDisposable
                     data.TryGetProperty("sdp", out var answerSdp) &&
                     !string.IsNullOrWhiteSpace(answerSdp.GetString()))
                 {
+                    _remoteDescriptionReady = false;
                     var result = _peer?.setRemoteDescription(new RTCSessionDescriptionInit
                     {
                         type = RTCSdpType.answer,
                         sdp = answerSdp.GetString()
                     });
-                    _status(result == SetDescriptionResultEnum.OK
-                        ? "Đã nhận phản hồi WebRTC. Đang kết nối âm thanh…"
-                        : "Không chấp nhận được answer từ thiết bị Android.");
+                    if (result == SetDescriptionResultEnum.OK)
+                    {
+                        _remoteDescriptionReady = true;
+                        FlushPendingRemoteCandidates();
+                        _status("Đã nhận phản hồi WebRTC. Đang kết nối âm thanh…");
+                    }
+                    else
+                    {
+                        _status("Không chấp nhận được answer từ thiết bị Android.");
+                    }
                 }
                 break;
 
@@ -278,6 +294,7 @@ internal sealed class AudioRelaySession : IAsyncDisposable
 
             case "hangup":
                 _status("Thiết bị Android đã ngắt cuộc gọi.");
+                RemoteHangupReceived?.Invoke();
                 break;
         }
     }
@@ -405,6 +422,7 @@ internal sealed class AudioRelaySession : IAsyncDisposable
     {
         if (_peer is null) return;
 
+        _remoteDescriptionReady = false;
         var result = _peer.setRemoteDescription(new RTCSessionDescriptionInit
         {
             type = RTCSdpType.offer,
@@ -416,6 +434,8 @@ internal sealed class AudioRelaySession : IAsyncDisposable
             return;
         }
 
+        _remoteDescriptionReady = true;
+        FlushPendingRemoteCandidates();
         _status("Đang tạo phản hồi WebRTC…");
         var answer = _peer.createAnswer(null);
         await _peer.setLocalDescription(answer).ConfigureAwait(false);
@@ -438,15 +458,32 @@ internal sealed class AudioRelaySession : IAsyncDisposable
             ? parsedLine
             : (ushort)0;
 
-        _peer.addIceCandidate(new RTCIceCandidateInit
+        var candidateInit = new RTCIceCandidateInit
         {
             candidate = candidate,
             sdpMid = mid,
             sdpMLineIndex = line
-        });
+        };
+        if (_remoteDescriptionReady)
+        {
+            _peer.addIceCandidate(candidateInit);
+        }
+        else
+        {
+            _pendingRemoteCandidates.Add(candidateInit);
+        }
         return Task.CompletedTask;
     }
 
+    private void FlushPendingRemoteCandidates()
+    {
+        if (_peer is null || !_remoteDescriptionReady || _pendingRemoteCandidates.Count == 0) return;
+        foreach (var candidate in _pendingRemoteCandidates)
+        {
+            _peer.addIceCandidate(candidate);
+        }
+        _pendingRemoteCandidates.Clear();
+    }
     private async Task SendSignalAsync<T>(string type, T data, CancellationToken cancellationToken)
     {
         var socket = _socket;
