@@ -17,6 +17,8 @@ Audio rooms expire after 10 minutes while waiting for the second device. Once tw
 
 Pairing objects store a hash of the 256-bit pairing secret, up to two FCM registration tokens, device labels, and update timestamps. The API never returns FCM tokens. Invitation sends are rate limited per originating device.
 
+Room creation requests are limited to 10 per client IP per 10-minute window. The Worker hashes the Cloudflare-provided client address before selecting a rate-limit Durable Object; raw IP values are not stored in rate-limit state. Room-creation JSON bodies are capped at 1 KiB. FCM invitations are rate limited to one per originating device every 10 seconds.
+
 ## Firebase Cloud Messaging
 
 Before FCM invitation delivery can work, configure a Worker Secret:
