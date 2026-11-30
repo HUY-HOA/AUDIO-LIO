@@ -176,7 +176,7 @@ class AudioCallService : Service() {
             }
         } catch (error: Exception) {
             Log.e(TAG, "Unable to create room", error)
-            emitStatus("Không tạo được phòng: ${error.message ?: "lỗi mạng"}")
+            finishCall("Không tạo được phòng: ${error.message ?: "lỗi mạng"}", false)
         }
     }
 
@@ -186,7 +186,7 @@ class AudioCallService : Service() {
             return
         }
         if (!code.matches(Regex(SignalingConfig.ROOM_CODE_PATTERN))) {
-            emitStatus("Mã ghép nối phải gồm 64 ký tự hex. Hãy sao chép đầy đủ mã.")
+            finishCall("Mã ghép nối không hợp lệ. Cần đủ 64 ký tự hex.", false)
             return
         }
         currentRoomCode = code
@@ -213,14 +213,21 @@ class AudioCallService : Service() {
                 Log.e(TAG, "Signaling WebSocket failed", t)
                 executor.execute {
                     signalingSocket = null
-                    emitStatus("Mất kết nối máy chủ: ${t.message ?: "không rõ nguyên nhân"}", code)
+                    if (peerConnection == null) {
+                        finishCall("Không kết nối được máy chủ ghép nối: ${t.message ?: "lỗi mạng"}", false)
+                    } else {
+                        emitStatus("Kênh báo hiệu bị mất. Âm thanh P2P có thể vẫn hoạt động; hãy kiểm tra lại mạng.", code)
+                    }
                 }
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 executor.execute {
                     signalingSocket = null
-                    if (!stopped) emitStatus("Kênh ghép nối đã đóng: $reason")
+                    if (!stopped) {
+                        if (peerConnection == null) finishCall("Kênh ghép nối đã đóng: $reason", false)
+                        else emitStatus("Kênh báo hiệu đã đóng; phiên P2P đang được giữ nếu còn kết nối.", currentRoomCode)
+                    }
                 }
             }
         })
