@@ -3,6 +3,7 @@ using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
 using NAudio.Wave;
+using NAudio.CoreAudioApi;
 using SIPSorcery.Media;
 using SIPSorcery.Net;
 using SIPSorceryMedia.Abstractions;
@@ -33,6 +34,7 @@ internal sealed class AudioRelaySession : IAsyncDisposable
     private RTCPeerConnection? _peer;
     private AudioEncoder? _encoder;
     private WindowsAudioEndPoint? _playbackEndpoint;
+    private MMDevice? _systemAudioDevice;
     private WasapiRecorder? _loopbackRecorder;
     private AudioFormat? _selectedFormat;
     private CancellationTokenSource? _sessionCts;
@@ -51,7 +53,7 @@ internal sealed class AudioRelaySession : IAsyncDisposable
 
     public string? RoomCode => _roomCode;
 
-    public async Task<string> CreateRoomAndConnectAsync(int playbackDeviceIndex, CancellationToken cancellationToken)
+    public async Task<string> CreateRoomAndConnectAsync(MMDevice? systemAudioDevice, int playbackDeviceIndex, CancellationToken cancellationToken)
     {
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
         using var response = await http.PostAsync(
@@ -73,11 +75,11 @@ internal sealed class AudioRelaySession : IAsyncDisposable
         }
 
         _roomCode = code;
-        await ConnectToRoomAsync(code, playbackDeviceIndex, cancellationToken).ConfigureAwait(false);
+        await ConnectToRoomAsync(code, systemAudioDevice, playbackDeviceIndex, cancellationToken).ConfigureAwait(false);
         return code;
     }
 
-    public async Task ConnectToRoomAsync(string roomCode, int playbackDeviceIndex, CancellationToken cancellationToken)
+    public async Task ConnectToRoomAsync(string roomCode, MMDevice? systemAudioDevice, int playbackDeviceIndex, CancellationToken cancellationToken)
     {
         ThrowIfDisposed();
         if (!IsValidRoomCode(roomCode))
@@ -91,6 +93,7 @@ internal sealed class AudioRelaySession : IAsyncDisposable
         }
 
         _roomCode = roomCode.ToLowerInvariant();
+        _systemAudioDevice = systemAudioDevice;
         _sessionCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         _socket = new ClientWebSocket();
         _socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
@@ -426,12 +429,13 @@ internal sealed class AudioRelaySession : IAsyncDisposable
     {
         if (_loopbackStarted || _selectedFormat is null || _peer is null) return;
 
-        _loopbackRecorder = new WasapiRecorderBuilder()
+        var recorderBuilder = new WasapiRecorderBuilder()
             .WithLoopbackCapture()
             .WithPollingSync()
             .WithBufferLength(40)
-            .WithFormat(new WaveFormat(CaptureRate, 16, 1))
-            .Build();
+            .WithFormat(new WaveFormat(CaptureRate, 16, 1));
+        if (_systemAudioDevice is not null) recorderBuilder.WithDevice(_systemAudioDevice);
+        _loopbackRecorder = recorderBuilder.Build();
 
         _loopbackRecorder.DataAvailable += (buffer, _, _, _) =>
         {
