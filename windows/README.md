@@ -34,7 +34,7 @@ LIO-AUDIO does not install or modify audio drivers. The virtual audio cable is a
 
 - The current signalling service provides STUN only; it does not relay media.
 - Direct P2P can fail behind restrictive NATs or firewalls. TURN fallback is not configured.
-- The app uses PCMU/PCMA at 8 kHz in this first Windows milestone. This is intentionally interoperable with the Android WebRTC audio codecs, but is 48 kHz mono Opus; actual perceived quality still depends on capture device, network and CPU.
+- The Windows source currently restricts negotiated media formats to Opus and captures Windows loopback audio as 48 kHz mono PCM frames before encoding. Actual codec negotiation, device compatibility, latency and perceived quality still require end-to-end testing against the Android build on a physical Windows PC.
 - Windows runtime audio and virtual-cable routing still need testing on a physical Windows PC.
 
 ## Build and Windows package
