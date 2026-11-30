@@ -27,6 +27,7 @@ class LioFirebaseMessagingService : FirebaseMessagingService() {
             .edit()
             .putString("fcm_token", token)
             .apply()
+        DevicePairingClient.registerDevice(this, token)
         Log.i(TAG, "FCM registration token refreshed")
     }
 
