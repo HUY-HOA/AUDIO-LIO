@@ -143,7 +143,6 @@ internal sealed class AudioRelaySession : IAsyncDisposable
 
         try { _socket?.Dispose(); } catch { }
         _socket = null;
-        _audioFrameSignal.Dispose();
         _status("Đã ngắt kết nối.");
         _roomCode = null;
     }
@@ -211,9 +210,8 @@ internal sealed class AudioRelaySession : IAsyncDisposable
         switch (type)
         {
             case "ready":
-                _isOfferer = data.ValueKind == JsonValueKind.Undefined
-                    ? root.TryGetProperty("role", out var roleElement) && roleElement.GetString() == "offerer"
-                    : root.TryGetProperty("role", out var roleElement) && roleElement.GetString() == "offerer";
+                _isOfferer = root.TryGetProperty("role", out var roleElement) &&
+                    roleElement.GetString() == "offerer";
                 await InitializePeerConnectionAsync(cancellationToken).ConfigureAwait(false);
                 _status(_isOfferer
                     ? "Windows đã tạo phòng. Đang chờ thiết bị Android tham gia…"
