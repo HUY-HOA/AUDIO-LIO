@@ -26,7 +26,6 @@ internal sealed class AudioRelaySession : IAsyncDisposable
     private readonly Action<string> _status;
     private readonly SemaphoreSlim _sendLock = new(1, 1);
     private readonly ConcurrentQueue<short[]> _audioFrames = new();
-    private readonly SemaphoreSlim _audioFrameSignal = new(0);
     private readonly List<short> _partialSamples = new();
     private readonly object _sampleLock = new();
 
@@ -429,6 +428,8 @@ internal sealed class AudioRelaySession : IAsyncDisposable
 
         _loopbackRecorder = new WasapiRecorderBuilder()
             .WithLoopbackCapture()
+            .WithPollingSync()
+            .WithBufferLength(40)
             .WithFormat(new WaveFormat(CaptureRate, 16, 1))
             .Build();
 
@@ -446,8 +447,8 @@ internal sealed class AudioRelaySession : IAsyncDisposable
                 {
                     var frame = _partialSamples.GetRange(0, SamplesPerPacket).ToArray();
                     _partialSamples.RemoveRange(0, SamplesPerPacket);
+                    if (_audioFrames.Count >= 10) _audioFrames.TryDequeue(out _);
                     _audioFrames.Enqueue(frame);
-                    _audioFrameSignal.Release();
                 }
             }
         };
@@ -460,29 +461,27 @@ internal sealed class AudioRelaySession : IAsyncDisposable
 
     private async Task SendLoopbackFramesAsync(CancellationToken cancellationToken)
     {
+        using var pacer = new PeriodicTimer(TimeSpan.FromMilliseconds(20));
+        var silenceFrame = new short[SamplesPerPacket];
         try
         {
-            while (!cancellationToken.IsCancellationRequested)
+            while (await pacer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
             {
-                await _audioFrameSignal.WaitAsync(cancellationToken).ConfigureAwait(false);
-                while (_audioFrames.TryDequeue(out var frame))
-                {
-                    var format = _selectedFormat;
-                    var peer = _peer;
-                    var encoder = _encoder;
-                    if (!format.HasValue || peer is null || encoder is null || _muted) continue;
+                var frame = _audioFrames.TryDequeue(out var capturedFrame) ? capturedFrame : silenceFrame;
+                var format = _selectedFormat;
+                var peer = _peer;
+                var encoder = _encoder;
+                if (format is null || peer is null || encoder is null || _muted) continue;
 
-                    try
-                    {
-                        var selectedFormat = format.Value;
-                        var encoded = encoder.EncodeAudio(frame, selectedFormat);
-                        var duration = (uint)Math.Max(1, selectedFormat.RtpClockRate / 50);
-                        peer.SendAudio(duration, encoded);
-                    }
-                    catch (Exception ex)
-                    {
-                        _status("Không gửi được gói âm thanh PC: " + ex.Message);
-                    }
+                try
+                {
+                    var encoded = encoder.EncodeAudio(frame, format.Value);
+                    var duration = (uint)Math.Max(1, format.Value.RtpClockRate / 50);
+                    if (encoded.Length > 0) peer.SendAudio(duration, encoded);
+                }
+                catch (Exception ex)
+                {
+                    _status("Không gửi được gói âm thanh PC: " + ex.Message);
                 }
             }
         }
@@ -510,7 +509,6 @@ internal sealed class AudioRelaySession : IAsyncDisposable
         _disposed = true;
         try { await HangUpAsync().ConfigureAwait(false); } catch { }
         _sendLock.Dispose();
-        _audioFrameSignal.Dispose();
         _sessionCts?.Dispose();
     }
 }
