@@ -115,6 +115,8 @@ internal object DevicePairingClient {
                         onComplete?.invoke(
                             when (error) {
                                 "device_limit_reached" -> "Mã ghép đôi đã đủ 2 thiết bị."
+                                "device_revoked" -> "Thiết bị này đã bị thu hồi; hãy nhập mã ghép đôi mới."
+                                "pairing_revoked" -> "Mã ghép đôi đã bị thu hồi; hãy nhập mã mới."
                                 "unauthorized" -> "Mã ghép đôi không hợp lệ hoặc đã bị thay đổi."
                                 else -> "Chưa đăng ký được thiết bị (" +
                                     (if (error.isBlank()) "lỗi máy chủ" else error) + ")."
