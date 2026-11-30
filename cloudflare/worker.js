@@ -69,13 +69,13 @@ function base64Url(value) {
   const bytes = new TextEncoder().encode(value);
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+  return btoa(binary).replaceAll("=", "").replaceAll("+", "-").replaceAll("/", "_");
 }
 
 function bytesToBase64Url(bytes) {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+  return btoa(binary).replaceAll("=", "").replaceAll("+", "-").replaceAll("/", "_");
 }
 
 async function getFcmAccessToken(serviceAccountJson) {
@@ -106,7 +106,7 @@ async function getFcmAccessToken(serviceAccountJson) {
   const encodedKey = pem
     .replace("-----BEGIN PRIVATE KEY-----", "")
     .replace("-----END PRIVATE KEY-----", "")
-    .replace(/\\s/g, "");
+    .replaceAll("\n", "").replaceAll("\r", "").replaceAll(" ", "").replaceAll("\t", "");
   let keyBytes;
   try {
     const binary = atob(encodedKey);
@@ -230,7 +230,7 @@ export default {
     }
 
 
-    const pairMatch = url.pathname.match(/^\\/v1\\/pairings\\/([a-f0-9]{32})\\/(devices|invite)$/);
+    const pairMatch = url.pathname.match(/^\/v1\/pairings\/([a-f0-9]{32})\/(devices|invite)$/);
     if (pairMatch) {
       const pairId = pairMatch[1];
       const endpoint = pairMatch[2];
@@ -302,6 +302,7 @@ export default {
 export class Room extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
+    this.env = env;
     this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
   }
 
@@ -396,10 +397,13 @@ export class Room extends DurableObject {
     if (url.pathname === "/pair/register") {
       const deviceId = typeof body.deviceId === "string" ? body.deviceId : "";
       const token = typeof body.fcmToken === "string" ? body.fcmToken : "";
-      const label = typeof body.label === "string"
-        ? body.label.replace(/[\\u0000-\\u001f\\u007f]/g, "").trim().slice(0, 48)
-        : "";
-      if (!DEVICE_ID_PATTERN.test(deviceId) || token.length < 20 || token.length > 4096 || !label || hasControlCharacters) {
+      const label = typeof body.label === "string" ? body.label.trim().slice(0, 48) : "";
+      const hasControlCharacters = [...label].some((character) => {
+        const code = character.charCodeAt(0);
+        return code < 32 || code === 127;
+      });
+      if (!DEVICE_ID_PATTERN.test(deviceId) || token.length < 20 || token.length > 4096 ||
+          !label || hasControlCharacters) {
         return json({ error: "invalid_device_registration" }, 400);
       }
 
