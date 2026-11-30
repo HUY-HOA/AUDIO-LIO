@@ -42,10 +42,11 @@ class LioFirebaseMessagingService : FirebaseMessagingService() {
             return
         }
 
-        showIncomingCallNotification(roomCode)
+        val callerLabel = data["callerLabel"].orEmpty().filter { it.code >= 32 && it.code != 127 }.take(48)
+        showIncomingCallNotification(roomCode, callerLabel)
     }
 
-    private fun showIncomingCallNotification(roomCode: String) {
+    private fun showIncomingCallNotification(roomCode: String, callerLabel: String) {
         createNotificationChannel()
 
         val openIntent = Intent(this, MainActivity::class.java).apply {
@@ -68,7 +69,7 @@ class LioFirebaseMessagingService : FirebaseMessagingService() {
 
         val notification = builder
             .setSmallIcon(R.drawable.ic_audio_notification)
-            .setContentTitle("LIO-AUDIO – Có lời mời kết nối")
+            .setContentTitle(if (callerLabel.isBlank()) "LIO-AUDIO – Có lời mời kết nối" else "LIO-AUDIO – Cuộc gọi từ " + callerLabel)
             .setContentText("Nhấn để mở ứng dụng và tham gia kết nối âm thanh.")
             .setCategory(Notification.CATEGORY_CALL)
             .setAutoCancel(true)
