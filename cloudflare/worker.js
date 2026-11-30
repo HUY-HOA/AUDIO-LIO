@@ -399,7 +399,7 @@ export class Room extends DurableObject {
       const label = typeof body.label === "string"
         ? body.label.replace(/[\\u0000-\\u001f\\u007f]/g, "").trim().slice(0, 48)
         : "";
-      if (!DEVICE_ID_PATTERN.test(deviceId) || token.length < 20 || token.length > 4096 || !label) {
+      if (!DEVICE_ID_PATTERN.test(deviceId) || token.length < 20 || token.length > 4096 || !label || hasControlCharacters) {
         return json({ error: "invalid_device_registration" }, 400);
       }
 
