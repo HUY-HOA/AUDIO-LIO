@@ -22,6 +22,14 @@ The Worker returns Cloudflare's free STUN endpoint. Audio is intended to flow di
 - Do not add FCM service credentials, Cloudflare API tokens, or private signing keys to this repository.
 - Before public release, add Firebase App Check / device authentication and abuse controls. A pairing code is a temporary bearer secret, not a full user identity system.
 
+## Paired-device management
+
+- `POST /v1/pairings/{pairId}/devices` registers or refreshes a device token.
+- `GET /v1/pairings/{pairId}/devices` returns pseudonymous labels and installation IDs only.
+- `DELETE /v1/pairings/{pairId}/devices` revokes one registered installation ID and records a tombstone to prevent that installation from re-registering with the same code.
+- `DELETE /v1/pairings/{pairId}` revokes the full pairing group; the old code remains invalid.
+- All pairing routes require the 256-bit bearer secret over HTTPS. FCM tokens and the service-account private key are never returned to clients.
+
 ## Free-tier guardrails
 
 The implementation uses a SQLite-backed Durable Object for room coordination, which is available on Workers Free. Free-tier quotas are enforced by Cloudflare; when quotas are exceeded, further requests can fail rather than silently enabling a paid plan.
