@@ -21,8 +21,8 @@ internal sealed class AudioRelaySession : IAsyncDisposable
     private const string SignalBaseUrl = "wss://lio-audio-signal.botlio-lio.workers.dev";
     private const string RoomApiUrl = "https://lio-audio-signal.botlio-lio.workers.dev/v1/rooms";
     private const int MaxSignalBytes = 64 * 1024;
-    private const int CaptureRate = 8000;
-    private const int SamplesPerPacket = 160; // 20 ms at 8 kHz, mono.
+    private const int CaptureRate = 48000;
+    private const int SamplesPerPacket = 960; // 20 ms at 48 kHz, mono.
 
     private readonly Action<string> _status;
     private readonly SemaphoreSlim _sendLock = new(1, 1);
@@ -286,7 +286,7 @@ internal sealed class AudioRelaySession : IAsyncDisposable
             }
         };
         _peer = new RTCPeerConnection(configuration);
-        _encoder = new AudioEncoder();
+        _encoder = new AudioEncoder(includeOpus: true);
 
         _playbackEndpoint = new WindowsAudioEndPoint(
             _encoder,
@@ -294,7 +294,7 @@ internal sealed class AudioRelaySession : IAsyncDisposable
             -1,
             disableSource: true,
             disableSink: false);
-        _playbackEndpoint.RestrictFormats(IsSupportedVoiceCodec);
+        _playbackEndpoint.RestrictFormats(format => format.Codec == AudioCodecsEnum.OPUS);
 
         var audioFormats = _playbackEndpoint.GetAudioSinkFormats();
         if (audioFormats.Count == 0)
@@ -498,7 +498,7 @@ internal sealed class AudioRelaySession : IAsyncDisposable
     }
 
     private static bool IsSupportedVoiceCodec(AudioFormat format) =>
-        format.Codec is AudioCodecsEnum.PCMU or AudioCodecsEnum.PCMA;
+        format.Codec == AudioCodecsEnum.OPUS;
 
     private static bool IsValidRoomCode(string value) =>
         value.Length == 64 && value.All(character =>
