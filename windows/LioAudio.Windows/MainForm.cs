@@ -262,6 +262,19 @@ internal sealed class MainForm : Form
         }
 
         _session = new AudioRelaySession(SetStatus);
+        var activeSession = _session;
+        activeSession.RemoteHangupReceived += () =>
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            BeginInvoke(new Action(async () =>
+            {
+                if (!ReferenceEquals(_session, activeSession)) return;
+                SetStatus("Thiết bị bên kia đã ngắt. Đang giải phóng âm thanh Windows…");
+                try { await activeSession.HangUpAsync(notifyPeer: false); }
+                catch (Exception ex) { SetStatus("Lỗi dọn phiên từ xa: " + ex.Message); }
+                await DisposeSessionAsync();
+            }));
+        };
         SetControlsEnabled(false);
         _hangupButton.Enabled = true;
         try
