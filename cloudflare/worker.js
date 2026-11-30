@@ -85,7 +85,7 @@ async function buildIceServers(env) {
   const urls = (env.TURN_SERVER_URLS || "")
     .split(",")
     .map((value) => value.trim())
-    .filter((value) => /^turns?:[a-z0-9.-]+(?::[0-9]+)?(?:\\?.*)?$/i.test(value));
+    .filter((value) => /^turns?:/i.test(value));
   const sharedSecret = env.TURN_SHARED_SECRET;
 
   // TURN is opt-in only. Without both settings the Worker stays on public STUN.
