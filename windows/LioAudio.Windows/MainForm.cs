@@ -272,7 +272,7 @@ internal sealed class MainForm : Form
     {
         if (InvokeRequired)
         {
-            BeginInvoke(() => SetControlsEnabled(enabled));
+            BeginInvoke(new Action(() => SetControlsEnabled(enabled)));
             return;
         }
         _createButton.Enabled = enabled;
@@ -284,7 +284,7 @@ internal sealed class MainForm : Form
     {
         if (InvokeRequired)
         {
-            BeginInvoke(() => SetRoomCode(code));
+            BeginInvoke(new Action(() => SetRoomCode(code)));
             return;
         }
         _roomCode.Text = code;
@@ -295,7 +295,7 @@ internal sealed class MainForm : Form
         if (IsDisposed) return;
         if (InvokeRequired)
         {
-            BeginInvoke(() => SetStatus(message));
+            BeginInvoke(new Action(() => SetStatus(message)));
             return;
         }
         _status.Text = message;
