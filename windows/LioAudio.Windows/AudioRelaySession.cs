@@ -47,6 +47,7 @@ internal sealed class AudioRelaySession : IAsyncDisposable
     private Task? _audioSendTask;
     private bool _isOfferer;
     private bool _remoteDescriptionReady;
+    private bool _iceRestartAttempted;
     private bool _muted;
     private bool _loopbackStarted;
     private bool _disposed;
@@ -390,6 +391,7 @@ internal sealed class AudioRelaySession : IAsyncDisposable
             _status("WebRTC: " + state);
             if (state == RTCPeerConnectionState.connected)
             {
+                _iceRestartAttempted = false;
                 if (_playbackEndpoint is not null)
                 {
                     await _playbackEndpoint.StartAudioSink().ConfigureAwait(false);
@@ -397,7 +399,19 @@ internal sealed class AudioRelaySession : IAsyncDisposable
                 await StartLoopbackCaptureAsync(cancellationToken).ConfigureAwait(false);
                 _status("Đã kết nối PC ↔ Android. Đang truyền âm thanh hệ thống PC.");
             }
-            else if (state is RTCPeerConnectionState.failed or RTCPeerConnectionState.closed)
+            else if (state == RTCPeerConnectionState.failed)
+            {
+                if (_isOfferer && !_iceRestartAttempted)
+                {
+                    _iceRestartAttempted = true;
+                    await RestartIceAsync().ConfigureAwait(false);
+                }
+                else
+                {
+                    _status("Đường truyền P2P bị lỗi. Mạng này có thể cần TURN hoặc đổi mạng.");
+                }
+            }
+            else if (state == RTCPeerConnectionState.closed)
             {
                 if (_playbackEndpoint is not null)
                 {
@@ -409,6 +423,27 @@ internal sealed class AudioRelaySession : IAsyncDisposable
         return Task.CompletedTask;
     }
 
+    private async Task RestartIceAsync()
+    {
+        var peer = _peer;
+        var socket = _socket;
+        var cancellationToken = _sessionCts?.Token ?? CancellationToken.None;
+        if (peer is null || socket is null || socket.State != WebSocketState.Open) return;
+
+        try
+        {
+            _remoteDescriptionReady = false;
+            peer.restartIce();
+            var offer = peer.createOffer(null);
+            await peer.setLocalDescription(offer).ConfigureAwait(false);
+            await SendSignalAsync("offer", new { sdp = offer.sdp }, cancellationToken).ConfigureAwait(false);
+            _status("Đã gửi yêu cầu khôi phục ICE từ Windows…");
+        }
+        catch (Exception ex)
+        {
+            _status("Không khôi phục được ICE từ Windows: " + ex.Message);
+        }
+    }
     private async Task CreateAndSendOfferAsync(CancellationToken cancellationToken)
     {
         if (_peer is null) return;
