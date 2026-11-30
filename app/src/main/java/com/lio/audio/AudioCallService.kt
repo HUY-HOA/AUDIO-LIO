@@ -503,7 +503,8 @@ class AudioCallService : Service() {
     private fun toggleMicrophone() {
         val track = localAudioTrack
         if (track == null) {
-            emitStatus("Chưa có cuộc gọi để điều khiển micro.")
+            if (signalingSocket == null) finishCall("Chưa có cuộc gọi để điều khiển micro.", false)
+            else emitStatus("Cuộc gọi đang khởi tạo; micro chưa sẵn sàng.", currentRoomCode)
             return
         }
         microphoneMuted = !microphoneMuted
@@ -514,7 +515,8 @@ class AudioCallService : Service() {
 
     private fun toggleSpeakerphone() {
         if (peerConnection == null) {
-            emitStatus("Chưa có cuộc gọi để đổi đầu ra âm thanh.")
+            if (signalingSocket == null) finishCall("Chưa có cuộc gọi để đổi đầu ra âm thanh.", false)
+            else emitStatus("Cuộc gọi đang khởi tạo; đầu ra âm thanh chưa sẵn sàng.", currentRoomCode)
             return
         }
         speakerphoneEnabled = !speakerphoneEnabled
@@ -524,7 +526,8 @@ class AudioCallService : Service() {
 
     private fun restartIceNegotiation() {
         if (peerConnection == null || signalingSocket == null) {
-            emitStatus("Chưa có kết nối WebRTC để khôi phục.")
+            if (peerConnection == null && signalingSocket == null) finishCall("Chưa có kết nối WebRTC để khôi phục.", false)
+            else emitStatus("Chưa có đủ kết nối báo hiệu để khôi phục ICE.", currentRoomCode)
             return
         }
         if (roomRole != "offerer") {
