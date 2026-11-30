@@ -280,7 +280,7 @@ class AudioCallService : Service() {
                     }
                 }
             }
-            "hangup" -> finishCall("Thiết bị bên kia đã ngắt kết nối", false)
+            "hangup", "peer_left" -> finishCall("Thiết bị bên kia đã ngắt kết nối", false)
         }
     }
 
