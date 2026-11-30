@@ -5,8 +5,10 @@
 - Health endpoint: `GET /health`
 - Create temporary audio room: `POST /v1/rooms`
 - WebSocket signalling: `/v1/rooms/{roomCode}/connect`
-- Pair device token: `POST /v1/pairings/{pairId}/devices`
+- Register/update device token: `POST /v1/pairings/{pairId}/devices`
 - List paired devices: `GET /v1/pairings/{pairId}/devices`
+- Remove one device installation: `DELETE /v1/pairings/{pairId}/devices`
+- Revoke the entire pairing code: `DELETE /v1/pairings/{pairId}`
 - Send incoming-call push: `POST /v1/pairings/{pairId}/invite`
 
 ## Durable Objects
@@ -15,7 +17,7 @@ The existing `ROOMS` binding uses the `Room` Durable Object class. Audio rooms u
 
 Audio rooms expire after 10 minutes while waiting for the second device. Once two peers connect, the room expiry alarm is removed; if a peer leaves, a 10-minute reconnect window is armed.
 
-Pairing objects store a hash of the 256-bit pairing secret, up to two FCM registration tokens, device labels, and update timestamps. The API never returns FCM tokens. Invitation sends are rate limited per originating device.
+Pairing objects store a hash of the 256-bit pairing secret, up to two FCM registration tokens, device labels, update timestamps, and revocation tombstones. The API never returns FCM tokens. Removing a device also records its installation ID as revoked so that the same installation cannot re-register with the old shared code. Revoking a pairing code leaves a permanent tombstone and clears its device registrations. Invitation sends are rate limited per originating device.
 
 Room creation requests are limited to 10 per client IP per 10-minute window. The Worker hashes the Cloudflare-provided client address before selecting a rate-limit Durable Object; raw IP values are not stored in rate-limit state. Room-creation JSON bodies are capped at 1 KiB. FCM invitations are rate limited to one per originating device every 10 seconds.
 
