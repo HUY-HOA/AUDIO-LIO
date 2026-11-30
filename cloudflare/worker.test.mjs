@@ -67,7 +67,9 @@ class FakeRoomsNamespace {
     }
 
     return {
-      fetch: (request) => instance.fetch(request),
+      fetch: (input, init) => instance.fetch(
+        input instanceof Request ? input : new Request(input, init),
+      ),
     };
   }
 }
