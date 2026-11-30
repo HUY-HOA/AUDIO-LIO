@@ -28,3 +28,8 @@ No signing credentials or service secrets belong in source control. The first mi
 ## Security
 
 This project must not store passwords, Google credentials, Firebase service-account private keys, Cloudflare API tokens, or signing keys in the repository. Use GitHub Actions Secrets or the relevant provider's secret store when those integrations are added.
+
+
+## Shared visual-asset sourcing standard
+
+This project and all AILIO apps must follow the [official asset sourcing and brand policy](https://github.com/HUY-HOA/COC-LIO/blob/main/docs/QUY_CHUAN_NGUON_TAI_SAN_HINH_ANH.md). Third-party imagery and brand assets must come from the owner's official sources and be used only within the granted permissions. Do not use unverified mirrors or AI-generated imitations of official assets.
