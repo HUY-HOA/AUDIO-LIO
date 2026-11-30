@@ -1,0 +1,506 @@
+using System.Collections.Concurrent;
+using System.Net.WebSockets;
+using System.Text;
+using System.Text.Json;
+using NAudio.Wave;
+using SIPSorcery.Media;
+using SIPSorcery.Net;
+using SIPSorceryMedia.Abstractions;
+using SIPSorceryMedia.Windows;
+
+namespace LioAudio.Windows;
+
+/// <summary>
+/// Windows WebRTC endpoint for LIO-AUDIO.
+/// Captures the default Windows output mix with WASAPI loopback and plays
+/// remote Android microphone audio to the selected Windows playback device.
+/// </summary>
+internal sealed class AudioRelaySession : IAsyncDisposable
+{
+    private const string SignalBaseUrl = "wss://lio-audio-signal.botlio-lio.workers.dev";
+    private const string RoomApiUrl = "https://lio-audio-signal.botlio-lio.workers.dev/v1/rooms";
+    private const int MaxSignalBytes = 64 * 1024;
+    private const int CaptureRate = 8000;
+    private const int SamplesPerPacket = 160; // 20 ms at 8 kHz, mono.
+
+    private readonly Action<string> _status;
+    private readonly SemaphoreSlim _sendLock = new(1, 1);
+    private readonly ConcurrentQueue<short[]> _audioFrames = new();
+    private readonly SemaphoreSlim _audioFrameSignal = new(0);
+    private readonly List<short> _partialSamples = new();
+    private readonly object _sampleLock = new();
+
+    private ClientWebSocket? _socket;
+    private RTCPeerConnection? _peer;
+    private AudioEncoder? _encoder;
+    private WindowsAudioEndPoint? _playbackEndpoint;
+    private WasapiRecorder? _loopbackRecorder;
+    private AudioFormat? _selectedFormat;
+    private CancellationTokenSource? _sessionCts;
+    private Task? _receiveTask;
+    private Task? _audioSendTask;
+    private bool _isOfferer;
+    private bool _muted;
+    private bool _loopbackStarted;
+    private bool _disposed;
+    private string? _roomCode;
+
+    public AudioRelaySession(Action<string> status)
+    {
+        _status = status;
+    }
+
+    public string? RoomCode => _roomCode;
+
+    public async Task<string> CreateRoomAndConnectAsync(int playbackDeviceIndex, CancellationToken cancellationToken)
+    {
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+        using var response = await http.PostAsync(
+            RoomApiUrl,
+            new StringContent("{}", Encoding.UTF8, "application/json"),
+            cancellationToken).ConfigureAwait(false);
+
+        var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw new InvalidOperationException("Không tạo được phòng LIO-AUDIO: HTTP " + (int)response.StatusCode);
+        }
+
+        using var json = JsonDocument.Parse(body);
+        var code = json.RootElement.GetProperty("roomCode").GetString();
+        if (string.IsNullOrWhiteSpace(code) || !IsValidRoomCode(code))
+        {
+            throw new InvalidOperationException("Máy chủ trả về mã phòng không hợp lệ.");
+        }
+
+        _roomCode = code;
+        await ConnectToRoomAsync(code, playbackDeviceIndex, cancellationToken).ConfigureAwait(false);
+        return code;
+    }
+
+    public async Task ConnectToRoomAsync(string roomCode, int playbackDeviceIndex, CancellationToken cancellationToken)
+    {
+        ThrowIfDisposed();
+        if (!IsValidRoomCode(roomCode))
+        {
+            throw new ArgumentException("Mã phòng phải gồm 64 ký tự hex.", nameof(roomCode));
+        }
+
+        if (_socket is not null || _peer is not null)
+        {
+            throw new InvalidOperationException("Đang có phiên âm thanh. Hãy ngắt phiên hiện tại trước.");
+        }
+
+        _roomCode = roomCode.ToLowerInvariant();
+        _sessionCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        _socket = new ClientWebSocket();
+        _socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
+
+        var uri = new Uri(SignalBaseUrl + "/v1/rooms/" + _roomCode + "/connect");
+        _status("Đang kết nối máy chủ ghép nối…");
+        await _socket.ConnectAsync(uri, _sessionCts.Token).ConfigureAwait(false);
+
+        _receiveTask = Task.Run(() => ReceiveLoopAsync(_sessionCts.Token), CancellationToken.None);
+        _status("Đã mở kênh báo hiệu. Đang chờ điện thoại tham gia…");
+        _playbackDeviceIndex = playbackDeviceIndex;
+    }
+
+    private int _playbackDeviceIndex = -1;
+
+    public void SetMuted(bool muted)
+    {
+        _muted = muted;
+        _status(muted ? "Đã tắt âm thanh hệ thống gửi sang điện thoại." : "Đã bật âm thanh hệ thống.");
+    }
+
+    public async Task HangUpAsync()
+    {
+        if (_socket is { State: WebSocketState.Open })
+        {
+            try { await SendSignalAsync("hangup", new { }, CancellationToken.None).ConfigureAwait(false); }
+            catch { /* The signalling channel may already be unavailable. */ }
+        }
+
+        _sessionCts?.Cancel();
+        try { _socket?.Abort(); } catch { }
+        try { _peer?.Close("LIO-AUDIO call ended"); } catch { }
+        _peer?.Dispose();
+        _peer = null;
+
+        if (_loopbackRecorder is not null)
+        {
+            try { _loopbackRecorder.StopRecording(); } catch { }
+            try { await _loopbackRecorder.DisposeAsync().ConfigureAwait(false); } catch { }
+            _loopbackRecorder = null;
+        }
+
+        if (_playbackEndpoint is not null)
+        {
+            try { await _playbackEndpoint.CloseAudioSink().ConfigureAwait(false); } catch { }
+            try { await _playbackEndpoint.CloseAudio().ConfigureAwait(false); } catch { }
+            _playbackEndpoint = null;
+        }
+
+        try { _socket?.Dispose(); } catch { }
+        _socket = null;
+        _audioFrameSignal.Dispose();
+        _status("Đã ngắt kết nối.");
+        _roomCode = null;
+    }
+
+    private async Task ReceiveLoopAsync(CancellationToken cancellationToken)
+    {
+        if (_socket is null) return;
+
+        var buffer = new byte[8192];
+        var message = new MemoryStream();
+
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested && _socket.State == WebSocketState.Open)
+            {
+                var result = await _socket.ReceiveAsync(new ArraySegment<byte>(buffer), cancellationToken)
+                    .ConfigureAwait(false);
+
+                if (result.MessageType == WebSocketMessageType.Close)
+                {
+                    _status("Máy chủ đã đóng kênh ghép nối.");
+                    return;
+                }
+
+                if (result.MessageType != WebSocketMessageType.Text)
+                {
+                    continue;
+                }
+
+                message.Write(buffer, 0, result.Count);
+                if (message.Length > MaxSignalBytes)
+                {
+                    throw new InvalidOperationException("Gói tín hiệu vượt quá giới hạn cho phép.");
+                }
+
+                if (result.EndOfMessage)
+                {
+                    var text = Encoding.UTF8.GetString(message.ToArray());
+                    message.SetLength(0);
+                    await HandleSignalAsync(text, cancellationToken).ConfigureAwait(false);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Normal teardown.
+        }
+        catch (Exception ex)
+        {
+            _status("Mất kênh báo hiệu: " + ex.Message);
+        }
+        finally
+        {
+            message.Dispose();
+        }
+    }
+
+    private async Task HandleSignalAsync(string text, CancellationToken cancellationToken)
+    {
+        using var packet = JsonDocument.Parse(text);
+        var root = packet.RootElement;
+        var type = root.TryGetProperty("type", out var typeElement) ? typeElement.GetString() : null;
+        var data = root.TryGetProperty("data", out var dataElement) ? dataElement : default;
+
+        switch (type)
+        {
+            case "ready":
+                _isOfferer = data.ValueKind == JsonValueKind.Undefined
+                    ? root.TryGetProperty("role", out var roleElement) && roleElement.GetString() == "offerer"
+                    : root.TryGetProperty("role", out var roleElement) && roleElement.GetString() == "offerer";
+                await InitializePeerConnectionAsync(cancellationToken).ConfigureAwait(false);
+                _status(_isOfferer
+                    ? "Windows đã tạo phòng. Đang chờ thiết bị Android tham gia…"
+                    : "Windows đã tham gia phòng. Đang chờ SDP từ thiết bị chủ…");
+                break;
+
+            case "peer_joined":
+                if (_isOfferer) await CreateAndSendOfferAsync(cancellationToken).ConfigureAwait(false);
+                break;
+
+            case "offer":
+                if (data.ValueKind != JsonValueKind.Object ||
+                    !data.TryGetProperty("sdp", out var offerSdp) ||
+                    string.IsNullOrWhiteSpace(offerSdp.GetString()))
+                {
+                    _status("Đã bỏ qua offer không hợp lệ.");
+                    break;
+                }
+                await AcceptOfferAndSendAnswerAsync(offerSdp.GetString()!, cancellationToken)
+                    .ConfigureAwait(false);
+                break;
+
+            case "answer":
+                if (data.ValueKind == JsonValueKind.Object &&
+                    data.TryGetProperty("sdp", out var answerSdp) &&
+                    !string.IsNullOrWhiteSpace(answerSdp.GetString()))
+                {
+                    var result = _peer?.setRemoteDescription(new RTCSessionDescriptionInit
+                    {
+                        type = RTCSdpType.answer,
+                        sdp = answerSdp.GetString()
+                    });
+                    _status(result == SetDescriptionResultEnum.OK
+                        ? "Đã nhận phản hồi WebRTC. Đang kết nối âm thanh…"
+                        : "Không chấp nhận được answer từ thiết bị Android.");
+                }
+                break;
+
+            case "ice":
+                await AddRemoteIceCandidateAsync(data).ConfigureAwait(false);
+                break;
+
+            case "hangup":
+                _status("Thiết bị Android đã ngắt cuộc gọi.");
+                break;
+        }
+    }
+
+    private Task InitializePeerConnectionAsync(CancellationToken cancellationToken)
+    {
+        if (_peer is not null) return Task.CompletedTask;
+
+        var configuration = new RTCConfiguration
+        {
+            iceServers = new List<RTCIceServer>
+            {
+                new() { urls = "stun:stun.cloudflare.com:3478" }
+            }
+        };
+        _peer = new RTCPeerConnection(configuration);
+        _encoder = new AudioEncoder();
+
+        _playbackEndpoint = new WindowsAudioEndPoint(
+            _encoder,
+            _playbackDeviceIndex,
+            -1,
+            disableSource: true,
+            disableSink: false);
+        _playbackEndpoint.RestrictFormats(IsSupportedVoiceCodec);
+
+        var audioFormats = _playbackEndpoint.GetAudioSinkFormats();
+        if (audioFormats.Count == 0)
+        {
+            throw new InvalidOperationException("Không tìm được codec âm thanh PCMU/PCMA tương thích.");
+        }
+
+        var audioTrack = new MediaStreamTrack(audioFormats, MediaStreamStatusEnum.SendRecv);
+        _peer.addTrack(audioTrack);
+        _peer.OnAudioFormatsNegotiated += formats =>
+        {
+            var format = formats.FirstOrDefault(IsSupportedVoiceCodec);
+            if (format is null)
+            {
+                _status("Hai thiết bị không có codec âm thanh tương thích.");
+                return;
+            }
+
+            _selectedFormat = format;
+            _playbackEndpoint.SetAudioSinkFormat(format);
+        };
+        _peer.OnAudioFrameReceived += _playbackEndpoint.GotEncodedMediaFrame;
+        _peer.onicecandidate += candidate =>
+        {
+            _ = SendSignalAsync("ice", new
+            {
+                sdpMid = candidate.sdpMid,
+                sdpMLineIndex = candidate.sdpMLineIndex,
+                candidate = candidate.candidate
+            }, cancellationToken);
+        };
+        _peer.onconnectionstatechange += async state =>
+        {
+            _status("WebRTC: " + state);
+            if (state == RTCPeerConnectionState.connected)
+            {
+                if (_playbackEndpoint is not null)
+                {
+                    await _playbackEndpoint.StartAudioSink().ConfigureAwait(false);
+                }
+                await StartLoopbackCaptureAsync(cancellationToken).ConfigureAwait(false);
+                _status("Đã kết nối PC ↔ Android. Đang truyền âm thanh hệ thống PC.");
+            }
+            else if (state is RTCPeerConnectionState.failed or RTCPeerConnectionState.closed)
+            {
+                if (_playbackEndpoint is not null)
+                {
+                    await _playbackEndpoint.CloseAudioSink().ConfigureAwait(false);
+                }
+            }
+        };
+
+        return Task.CompletedTask;
+    }
+
+    private async Task CreateAndSendOfferAsync(CancellationToken cancellationToken)
+    {
+        if (_peer is null) return;
+        _status("Android đã tham gia. Đang tạo offer WebRTC…");
+        var offer = _peer.createOffer(null);
+        await _peer.setLocalDescription(offer).ConfigureAwait(false);
+        await SendSignalAsync("offer", new { sdp = offer.sdp }, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task AcceptOfferAndSendAnswerAsync(string sdp, CancellationToken cancellationToken)
+    {
+        if (_peer is null) return;
+
+        var result = _peer.setRemoteDescription(new RTCSessionDescriptionInit
+        {
+            type = RTCSdpType.offer,
+            sdp
+        });
+        if (result != SetDescriptionResultEnum.OK)
+        {
+            _status("Không chấp nhận được offer WebRTC: " + result);
+            return;
+        }
+
+        _status("Đang tạo phản hồi WebRTC…");
+        var answer = _peer.createAnswer(null);
+        await _peer.setLocalDescription(answer).ConfigureAwait(false);
+        await SendSignalAsync("answer", new { sdp = answer.sdp }, cancellationToken).ConfigureAwait(false);
+    }
+
+    private Task AddRemoteIceCandidateAsync(JsonElement data)
+    {
+        if (_peer is null || data.ValueKind != JsonValueKind.Object ||
+            !data.TryGetProperty("candidate", out var candidateElement))
+        {
+            return Task.CompletedTask;
+        }
+
+        var candidate = candidateElement.GetString();
+        if (string.IsNullOrWhiteSpace(candidate)) return Task.CompletedTask;
+
+        var mid = data.TryGetProperty("sdpMid", out var midElement) ? midElement.GetString() : null;
+        var line = data.TryGetProperty("sdpMLineIndex", out var lineElement) && lineElement.TryGetUInt16(out var parsedLine)
+            ? parsedLine
+            : (ushort)0;
+
+        _peer.addIceCandidate(new RTCIceCandidateInit
+        {
+            candidate,
+            sdpMid = mid,
+            sdpMLineIndex = line
+        });
+        return Task.CompletedTask;
+    }
+
+    private async Task SendSignalAsync<T>(string type, T data, CancellationToken cancellationToken)
+    {
+        var socket = _socket;
+        if (socket is null || socket.State != WebSocketState.Open) return;
+
+        var payload = JsonSerializer.SerializeToUtf8Bytes(new { type, data });
+        await _sendLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (socket.State == WebSocketState.Open)
+            {
+                await socket.SendAsync(payload, WebSocketMessageType.Text, true, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            _sendLock.Release();
+        }
+    }
+
+    private async Task StartLoopbackCaptureAsync(CancellationToken cancellationToken)
+    {
+        if (_loopbackStarted || _selectedFormat is null || _peer is null) return;
+
+        _loopbackRecorder = new WasapiRecorderBuilder()
+            .WithLoopbackCapture()
+            .WithFormat(new WaveFormat(CaptureRate, 16, 1))
+            .Build();
+
+        _loopbackRecorder.DataAvailable += (buffer, _, _, _) =>
+        {
+            if (_muted || _disposed || buffer.Length == 0) return;
+            var copy = buffer.ToArray();
+            short[] samples = new short[copy.Length / sizeof(short)];
+            Buffer.BlockCopy(copy, 0, samples, 0, samples.Length * sizeof(short));
+
+            lock (_sampleLock)
+            {
+                _partialSamples.AddRange(samples);
+                while (_partialSamples.Count >= SamplesPerPacket)
+                {
+                    var frame = _partialSamples.GetRange(0, SamplesPerPacket).ToArray();
+                    _partialSamples.RemoveRange(0, SamplesPerPacket);
+                    _audioFrames.Enqueue(frame);
+                    _audioFrameSignal.Release();
+                }
+            }
+        };
+
+        _audioSendTask = Task.Run(() => SendLoopbackFramesAsync(cancellationToken), cancellationToken);
+        _loopbackRecorder.StartRecording();
+        _loopbackStarted = true;
+        await Task.CompletedTask.ConfigureAwait(false);
+    }
+
+    private async Task SendLoopbackFramesAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                await _audioFrameSignal.WaitAsync(cancellationToken).ConfigureAwait(false);
+                while (_audioFrames.TryDequeue(out var frame))
+                {
+                    var format = _selectedFormat;
+                    var peer = _peer;
+                    var encoder = _encoder;
+                    if (format is null || peer is null || encoder is null || _muted) continue;
+
+                    try
+                    {
+                        var encoded = encoder.EncodeAudio(frame, format);
+                        var duration = (uint)Math.Max(1, format.RtpClockRate / 50);
+                        peer.SendAudio(duration, encoded);
+                    }
+                    catch (Exception ex)
+                    {
+                        _status("Không gửi được gói âm thanh PC: " + ex.Message);
+                    }
+                }
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Normal teardown.
+        }
+    }
+
+    private static bool IsSupportedVoiceCodec(AudioFormat format) =>
+        format.Codec is AudioCodecsEnum.PCMU or AudioCodecsEnum.PCMA;
+
+    private static bool IsValidRoomCode(string value) =>
+        value.Length == 64 && value.All(character =>
+            character is >= '0' and <= '9' or >= 'a' and <= 'f' or >= 'A' and <= 'F');
+
+    private void ThrowIfDisposed()
+    {
+        if (_disposed) throw new ObjectDisposedException(nameof(AudioRelaySession));
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        try { await HangUpAsync().ConfigureAwait(false); } catch { }
+        _sendLock.Dispose();
+        _audioFrameSignal.Dispose();
+        _sessionCts?.Dispose();
+    }
+}
