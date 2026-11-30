@@ -155,6 +155,8 @@ internal sealed class AudioRelaySession : IAsyncDisposable
 
         try { _socket?.Dispose(); } catch { }
         _socket = null;
+        try { _systemAudioDevice?.Dispose(); } catch { }
+        _systemAudioDevice = null;
         _status("Đã ngắt kết nối.");
         _roomCode = null;
     }
