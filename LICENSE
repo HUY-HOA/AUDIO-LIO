@@ -1,0 +1,54 @@
+# AUDIO-LIO — Proprietary License
+Copyright (c) 2026 HUY-HOA. All rights reserved.
+
+This license applies only to the original source code, documentation, designs, artwork, and other materials in this repository that are owned by HUY-HOA (the "Project Materials"). It does not replace or override the license of any third-party component.
+
+## 1. Ownership
+
+The Project Materials remain the property of HUY-HOA or their respective identified rights holders. All rights not expressly granted in writing are reserved.
+
+## 2. No general permission to reuse
+
+Viewing or having access to this repository does not, by itself, grant permission to reuse the Project Materials. Unless HUY-HOA has given you a separate written license, you may not, to the extent permitted by applicable law:
+
+- copy, reproduce, republish, or redistribute the Project Materials;
+- modify, adapt, translate, or create derivative works from the Project Materials;
+- sell, rent, sublicense, commercially exploit, or distribute products incorporating the Project Materials;
+- publish or provide the Project Materials as a competing or substitute product or service; or
+- remove, obscure, or alter copyright, ownership, or attribution notices.
+
+Any permission granted must be in writing and is limited to the scope stated in that permission.
+
+## 3. Reverse engineering
+
+You may not reverse engineer, decompile, or disassemble the Project Materials except to the extent that such restriction is prohibited by applicable law or a mandatory legal exception applies.
+
+## 4. Third-party materials
+
+This license does not cover third-party libraries, SDKs, assets, APIs, fonts, or other materials included in or used by the project. Those materials remain subject to their own copyright notices and license terms. Nothing in this file grants rights to third-party trademarks, brands, game content, or services.
+
+## 5. No trademark license
+
+No right to use the names, logos, or trademarks associated with AUDIO-LIO, HUY-HOA, or any third party is granted by this license, except where separately authorized in writing or permitted by law.
+
+## 6. No warranty
+
+The Project Materials are provided "AS IS", without warranties or conditions of any kind, to the maximum extent permitted by applicable law.
+
+## 7. Reservation of rights
+
+All rights not expressly granted are reserved by the applicable rights holder. This license does not limit any rights or remedies available under applicable copyright or other laws.
+
+---
+
+## Thông báo tiếng Việt
+
+Giấy phép độc quyền này áp dụng đối với mã nguồn, tài liệu, thiết kế, hình ảnh và các thành phần nguyên gốc trong repository AUDIO-LIO thuộc quyền sở hữu của HUY-HOA.
+
+Việc xem hoặc truy cập repository không đồng nghĩa với việc được cấp quyền sao chép, chỉnh sửa, phân phối, phát hành lại, bán, thương mại hóa hoặc tạo sản phẩm phái sinh từ các thành phần thuộc HUY-HOA. Những hoạt động đó cần có sự cho phép trước bằng văn bản của chủ sở hữu, trừ trường hợp pháp luật bắt buộc cho phép.
+
+Các thư viện, SDK, tài nguyên, API, nhãn hiệu và nội dung của bên thứ ba không thuộc phạm vi giấy phép này và tiếp tục chịu sự điều chỉnh bởi giấy phép hoặc quyền sở hữu tương ứng của bên thứ ba.
+
+Giấy phép này không mã hóa mã nguồn và không tự ngăn việc tải xuống, sao chép kỹ thuật hoặc dịch ngược. Chủ sở hữu cần kết hợp thiết lập repository riêng tư, quản lý quyền truy cập và các biện pháp bảo mật ứng dụng.
+
+**Mọi quyền không được cấp rõ ràng đều được bảo lưu.**
