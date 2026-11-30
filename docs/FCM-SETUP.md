@@ -34,6 +34,8 @@ The pairing endpoints reuse the existing `ROOMS` Durable Object binding. They cr
 
 The code is 96 hexadecimal characters: a public lookup ID plus a 256-bit random secret. The app encrypts the secret at rest with Android Keystore (AES-GCM). The Worker stores only the SHA-256 hash used to verify the shared secret. The server limits each pairing group to two devices.
 
+The Worker stores each paired device's FCM installation token, a short pseudonymous label (for example `Android-a1b2`) derived from a random local device ID, and the last token-update timestamp. It does not need the phone manufacturer or model. The Worker never returns FCM tokens from its device-list endpoint. WebRTC audio is not stored by the signalling Worker.
+
 Treat the pairing code like a password. Anyone who obtains it can register a device if they can also supply a valid FCM token. Do not post it publicly.
 
 ## Incoming-call flow
