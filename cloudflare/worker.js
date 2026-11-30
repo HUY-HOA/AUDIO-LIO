@@ -80,6 +80,39 @@ function bytesToBase64Url(bytes) {
   return btoa(binary).replaceAll("=", "").replaceAll("+", "-").replaceAll("/", "_");
 }
 
+async function buildIceServers(env) {
+  const iceServers = [{ urls: "stun:stun.cloudflare.com:3478" }];
+  const urls = (env.TURN_SERVER_URLS || "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter((value) => /^turns?:[a-z0-9.-]+(?::[0-9]+)?(?:\\?.*)?$/i.test(value));
+  const sharedSecret = env.TURN_SHARED_SECRET;
+
+  // TURN is opt-in only. Without both settings the Worker stays on public STUN.
+  if (urls.length === 0 || typeof sharedSecret !== "string" || sharedSecret.length < 16) {
+    return iceServers;
+  }
+
+  const expiry = Math.floor(Date.now() / 1000) + 60 * 60;
+  const username = String(expiry) + ":LIO-AUDIO";
+  const signingKey = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(sharedSecret),
+    { name: "HMAC", hash: "SHA-1" },
+    false,
+    ["sign"],
+  );
+  const signature = await crypto.subtle.sign("HMAC", signingKey, new TextEncoder().encode(username));
+  let binary = "";
+  for (const byte of new Uint8Array(signature)) binary += String.fromCharCode(byte);
+  const credential = btoa(binary);
+
+  for (const url of urls) {
+    iceServers.push({ urls: url, username, credential });
+  }
+  return iceServers;
+}
+
 async function getFcmAccessToken(serviceAccountJson) {
   if (cachedFcmAccessToken && Date.now() < cachedFcmAccessTokenExpiry) return cachedFcmAccessToken;
 
@@ -291,11 +324,12 @@ export default {
 
       const roomCode = createRoomCode();
       const expiresAt = Date.now() + ROOM_TTL_MS;
+      const iceServers = await buildIceServers(env);
       const room = env.ROOMS.getByName(roomCode);
       const initialized = await room.fetch("https://room.internal/init", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ expiresAt }),
+        body: JSON.stringify({ expiresAt, iceServers }),
       });
 
       if (!initialized.ok) {
@@ -306,7 +340,7 @@ export default {
         roomCode,
         expiresAt,
         websocketPath: `/v1/rooms/${roomCode}/connect`,
-        iceServers: [{ urls: ["stun:stun.cloudflare.com:3478"] }],
+        iceServers,
       }, 201, { "access-control-allow-origin": "*" });
     }
 
@@ -355,6 +389,8 @@ export class Room extends DurableObject {
       }
 
       await this.ctx.storage.put("expiresAt", body.expiresAt);
+      const iceServers = Array.isArray(body.iceServers) ? body.iceServers : [{ urls: "stun:stun.cloudflare.com:3478" }];
+      await this.ctx.storage.put("iceServers", iceServers);
       await this.ctx.storage.setAlarm(body.expiresAt);
       return new Response("ok");
     }
@@ -395,7 +431,9 @@ export class Room extends DurableObject {
       }
     }
 
-    server.send(JSON.stringify({ type: "ready", role, expiresAt }));
+    const iceServers = (await this.ctx.storage.get("iceServers")) ||
+      [{ urls: "stun:stun.cloudflare.com:3478" }];
+    server.send(JSON.stringify({ type: "ready", role, expiresAt, iceServers }));
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -623,6 +661,7 @@ export class Room extends DurableObject {
     }
 
     await this.ctx.storage.delete("expiresAt");
+    await this.ctx.storage.delete("iceServers");
 
     const now = Date.now();
     const stored = (await this.ctx.storage.get("roomCreationTimestamps")) || [];
