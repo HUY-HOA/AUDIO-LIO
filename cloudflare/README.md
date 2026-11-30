@@ -8,7 +8,7 @@ This Worker is a signalling relay only. It does not carry microphone or speaker 
 - `POST /v1/rooms` — creates a cryptographically random, short-lived pairing room (10 minutes).
 - `GET /v1/rooms/{64-hex-code}/connect` — WebSocket signalling endpoint for two peers.
 
-The room relays only WebRTC `offer`, `answer`, `ice`, `restart-ice`, and `hangup` packets. The first peer is designated offerer, the second answerer. A third peer is rejected.
+The room relays only WebRTC `offer`, `answer`, `ice`, `restart-ice`, and `hangup` packets between peers. It sends `ready` and `peer_joined` setup events, and sends `peer_left` to the surviving peer when the other signaling socket closes unexpectedly. The first peer is designated offerer, the second answerer. A third peer is rejected.
 
 ## Network behavior
 
