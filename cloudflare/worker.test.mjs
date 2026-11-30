@@ -6,7 +6,7 @@ import { test } from "node:test";
 const workerSource = (await readFile(new URL("./worker.js", import.meta.url), "utf8"))
   .replace(
     'import { DurableObject } from "cloudflare:workers";',
-    'class DurableObject { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }',
+    'class DurableObject { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }\nclass WebSocketRequestResponsePair { constructor(request, response) { this.request = request; this.response = response; } }',
   );
 
 assert.notEqual(workerSource, "");
