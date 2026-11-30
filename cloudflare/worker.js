@@ -93,7 +93,7 @@ async function buildIceServers(env) {
     return iceServers;
   }
 
-  const expiry = Math.floor(Date.now() / 1000) + 60 * 60;
+  const expiry = Math.floor(Date.now() / 1000) + 24 * 60 * 60;
   const username = String(expiry) + ":LIO-AUDIO";
   const signingKey = await crypto.subtle.importKey(
     "raw",
