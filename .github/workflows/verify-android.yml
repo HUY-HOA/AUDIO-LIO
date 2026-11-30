@@ -2,7 +2,7 @@ name: Verify Android compilation
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/device-pairing-fcm]
   pull_request:
     branches: [main]
 
